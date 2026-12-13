@@ -1,4 +1,4 @@
-name = "pinjolli-trade-bot"
+name = "pinjolli-trade-bot-v2"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
