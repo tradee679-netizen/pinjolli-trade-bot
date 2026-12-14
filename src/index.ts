@@ -2,18 +2,17 @@
 import { C, evaluate } from "./engine";
 
 interface Env {
-  TWELVEDATA_KEY: string;
   ASSETS: Fetcher;
 }
 
-const SYMBOL = "EUR/USD";
+const SYMBOL = "EURUSD";
 
 const INTERVALS: Record<string, string> = {
-  M15: "15min",
-  M30: "30min",
+  M15: "15m",
+  M30: "30m",
   H1: "1h",
   H4: "4h",
-  D1: "1day"
+  D1: "1d"
 };
 
 const SECONDS: Record<string, number> = {
@@ -42,34 +41,36 @@ function json(data: unknown, status = 200) {
   });
 }
 
-async function getCandles(
-  tf: string,
-  key: string
-): Promise<C[]> {
-  const url = new URL(
-    "https://api.twelvedata.com/time_series"
+async function biquote(endpoint: string) {
+  const response = await fetch(
+    `https://biquote.io/api/${endpoint}`
   );
 
-  url.searchParams.set("symbol", SYMBOL);
-  url.searchParams.set("interval", INTERVALS[tf]);
-  url.searchParams.set("outputsize", "400");
-  url.searchParams.set("timezone", "UTC");
-  url.searchParams.set("apikey", key);
-
-  const response = await fetch(url.toString());
   const data: any = await response.json();
 
-  if (!response.ok || data.status === "error" || data.code) {
-    throw new Error(data.message || "Twelve Data error");
+  if (!response.ok || data.error || data.message) {
+    throw new Error(
+      data.message || data.error || "Biquote data unavailable"
+    );
   }
 
-  if (!Array.isArray(data.values)) {
+  return data;
+}
+
+async function getCandles(tf: string): Promise<C[]> {
+  const interval = INTERVALS[tf];
+
+  const data = await biquote(
+    `${SYMBOL}/ohlc?interval=${interval}&limit=500`
+  );
+
+  if (!Array.isArray(data.bars)) {
     throw new Error("Candle data unavailable");
   }
 
-  return data.values
+  return data.bars
     .map((item: any) => ({
-      t: Math.floor(Date.parse(item.datetime) / 1000),
+      t: Math.floor(Date.parse(item.openTime) / 1000),
       o: Number(item.open),
       h: Number(item.high),
       l: Number(item.low),
@@ -92,12 +93,12 @@ function aggregateCandles(
 ): C[] {
   if (sourceTf === targetTf) return candles;
 
-  const targetSeconds = SECONDS[targetTf];
+  const seconds = SECONDS[targetTf];
   const groups = new Map<number, C[]>();
 
   for (const candle of candles) {
     const bucket =
-      Math.floor(candle.t / targetSeconds) * targetSeconds;
+      Math.floor(candle.t / seconds) * seconds;
 
     if (!groups.has(bucket)) groups.set(bucket, []);
     groups.get(bucket)!.push(candle);
@@ -126,7 +127,6 @@ function calculateRSI(candles: C[], period = 14) {
     i++
   ) {
     const change = candles[i].c - candles[i - 1].c;
-
     if (change > 0) gains += change;
     else losses -= change;
   }
@@ -159,25 +159,23 @@ function calculateATR(candles: C[], period = 14) {
     );
   }
 
-  const value =
-    ranges.reduce((sum, item) => sum + item, 0) / period;
-
-  return Number(value.toFixed(5));
+  return Number(
+    (
+      ranges.reduce((sum, value) => sum + value, 0) / period
+    ).toFixed(5)
+  );
 }
 
-async function getQuote(key: string) {
-  const url = new URL("https://api.twelvedata.com/price");
-  url.searchParams.set("symbol", SYMBOL);
-  url.searchParams.set("apikey", key);
+async function getQuote() {
+  const data = await biquote(SYMBOL);
 
-  const response = await fetch(url.toString());
-  const data: any = await response.json();
-
-  if (!response.ok || data.status === "error" || data.code) {
-    throw new Error(data.message || "Price unavailable");
-  }
-
-  return Number(data.price);
+  return {
+    price: Number(data.mid),
+    timestamp: data.timestamp,
+    stale: data.stale,
+    marketState: data.marketState,
+    source: data.source
+  };
 }
 
 export default {
@@ -189,26 +187,22 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    if (!env.TWELVEDATA_KEY) {
-      return json({ error: "API key is missing" }, 500);
-    }
-
     try {
       if (path === "/api/health") {
         return json({
           status: "online",
           bot: "PINJOLLI TRADE BOT",
+          provider: "Biquote",
           pair: SYMBOL
         });
       }
 
       if (path === "/api/quote") {
-        const price = await getQuote(env.TWELVEDATA_KEY);
-
+        const quote = await getQuote();
         return json({
-          pair: SYMBOL,
-          price,
-          provider: "Twelve Data",
+          pair: "EUR/USD",
+          ...quote,
+          provider: "Biquote",
           fetchedAt: Math.floor(Date.now() / 1000)
         });
       }
@@ -220,15 +214,13 @@ export default {
           return json({ error: "Invalid timeframe" }, 400);
         }
 
-        const candles = await getCandles(
-          tf,
-          env.TWELVEDATA_KEY
-        );
+        const candles = await getCandles(tf);
 
         return json({
           candles,
           rsi14: calculateRSI(candles),
-          atr14: calculateATR(candles)
+          atr14: calculateATR(candles),
+          provider: "Biquote"
         });
       }
 
@@ -239,13 +231,7 @@ export default {
           return json({ error: "Invalid timeframe" }, 400);
         }
 
-        // Vetëm një kërkesë te Twelve Data
-        const candles = await getCandles(
-          tf,
-          env.TWELVEDATA_KEY
-        );
-
-        // Llogarit timeframe më të lartë lokalisht
+        const candles = await getCandles(tf);
         const higherTf = HIGHER[tf];
 
         const higherCandles = aggregateCandles(
@@ -265,9 +251,9 @@ export default {
           candles,
           rsi14: calculateRSI(candles),
           atr14: calculateATR(candles),
-          pair: SYMBOL,
+          pair: "EUR/USD",
           timeframe: tf,
-          provider: "Twelve Data",
+          provider: "Biquote",
           fetchedAt: Math.floor(Date.now() / 1000)
         });
       }
@@ -282,7 +268,8 @@ export default {
 
       return json({
         error: message,
-        signal: "WAIT"
+        signal: "WAIT",
+        provider: "Biquote"
       }, 502);
     }
   }
