@@ -4,124 +4,191 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#080b12">
 <title>PINJOLLI TRADE BOT</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#080b12;color:#f5f7fb;font-family:Arial,sans-serif;padding:20px}
-.container{max-width:650px;margin:auto}
-header{text-align:center;padding:25px 0}
-.logo{font-size:30px;font-weight:900;color:#d8b45b;letter-spacing:2px}
-.sub{color:#8490a5;font-size:12px;letter-spacing:3px;margin-top:8px}
-.card{background:#111824;border:1px solid #263246;border-radius:16px;padding:20px;margin:16px 0}
-h2{font-size:15px;color:#d8b45b;margin-top:0}
-label{display:block;color:#9da9ba;font-size:12px;margin:14px 0 7px}
-select,button{width:100%;padding:14px;border-radius:10px;border:1px solid #344158;background:#0a101a;color:white;font-size:15px}
-button{background:#c49b42;color:#090d14;font-weight:bold;border:0;margin-top:18px}
-button:disabled{opacity:.5}
-.status{color:#9da9ba;font-size:13px}
-.signal{font-size:30px;font-weight:900;text-align:center;padding:18px;color:#d8b45b}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#b8c5d8;font-size:12px;line-height:1.6}
-.footer{text-align:center;color:#69768a;font-size:11px;padding:25px}
+body{margin:0;background:#080c16;color:#f3f5fa;font-family:Arial,sans-serif}
+header{padding:20px;background:#101827;border-bottom:1px solid #c69b42}
+.brand{font-size:23px;font-weight:900;letter-spacing:2px;color:#e6bd65}
+.sub{color:#8793a8;font-size:11px;margin-top:5px}
+main{max-width:900px;margin:auto;padding:16px}
+.panel{background:#111b2b;border:1px solid #26354a;border-radius:14px;padding:16px;margin-bottom:15px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.label{font-size:11px;color:#91a0b5}
+.price{font-size:29px;font-weight:bold;color:#e9c36e;margin:10px 0}
+select,button{background:#1c2a3e;color:white;border:1px solid #52617a;padding:12px;border-radius:8px}
+button{background:#c49a45;color:#111;font-weight:bold;width:100%;margin-top:12px}
+.signal{font-size:27px;font-weight:900;margin:12px 0}
+.wait{color:#e8c36b}.buy{color:#35d69a}.sell{color:#ff6474}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.stat{background:#19263a;padding:13px;border-radius:9px}
+.stat strong{display:block;margin-top:7px;font-size:17px}
+canvas{width:100%;height:260px;background:#0a1220;border-radius:9px}
+.small{font-size:11px;color:#8291a7;line-height:1.6}
+footer{text-align:center;color:#65748a;font-size:11px;padding:20px}
 </style>
 </head>
 <body>
-<div class="container">
 <header>
-<div class="logo">PINJOLLI</div>
-<div style="font-size:19px;font-weight:bold">TRADE BOT</div>
-<div class="sub">PROFESSIONAL FOREX SIGNALS</div>
+ <div class="brand">◈ PINJOLLI TRADE BOT</div>
+ <div class="sub">PROFESSIONAL FOREX SIGNAL SYSTEM</div>
 </header>
+<main>
+ <section class="panel">
+  <div class="row">
+   <div>
+    <div class="label">TRADING PAIR</div>
+    <div style="font-size:20px;font-weight:bold;margin-top:6px">EUR / USD</div>
+   </div>
+   <div>
+    <div class="label">TIMEFRAME</div>
+    <select id="tf">
+     <option>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option>
+    </select>
+   </div>
+  </div>
+  <div class="label" style="margin-top:18px">LIVE MARKET PRICE</div>
+  <div class="price" id="price">Loading...</div>
+  <div class="small" id="updated">Connecting to Twelve Data...</div>
+ </section>
 
-<div class="card">
-<h2>MARKET SETTINGS</h2>
-<label>Currency Pair</label>
-<select id="pair">
-<option>EUR/USD</option>
-<option>GBP/USD</option>
-<option>USD/JPY</option>
-<option>USD/CHF</option>
-<option>AUD/USD</option>
-<option>USD/CAD</option>
-<option>NZD/USD</option>
-<option>XAU/USD</option>
-</select>
+ <section class="panel">
+  <div class="row">
+   <strong>MARKET CHART</strong>
+   <span class="label">EUR/USD</span>
+  </div>
+  <canvas id="chart" width="850" height="260"></canvas>
+  <div class="small">Real market candles from Twelve Data. Refresh depends on provider availability.</div>
+ </section>
 
-<label>Timeframe</label>
-<select id="tf">
-<option>M15</option>
-<option>M30</option>
-<option>H1</option>
-<option>H4</option>
-<option>D1</option>
-</select>
+ <section class="panel">
+  <div class="label">AI MARKET ANALYSIS</div>
+  <div class="signal wait" id="signal">WAIT</div>
+  <div class="small" id="reason">Press ANALYZE MARKET to check conditions.</div>
+  <button id="analyze">ANALYZE MARKET</button>
+ </section>
 
-<button id="run" onclick="getSignal()">ANALYZE MARKET</button>
-</div>
+ <section class="panel">
+  <strong>TRADE LEVELS</strong>
+  <div class="grid" style="margin-top:13px">
+   <div class="stat"><span class="label">ENTRY</span><strong id="entry">--</strong></div>
+   <div class="stat"><span class="label">STOP LOSS</span><strong id="sl">--</strong></div>
+   <div class="stat"><span class="label">TAKE PROFIT 1</span><strong id="tp1">--</strong></div>
+   <div class="stat"><span class="label">TAKE PROFIT 2</span><strong id="tp2">--</strong></div>
+   <div class="stat"><span class="label">TAKE PROFIT 3</span><strong id="tp3">--</strong></div>
+   <div class="stat"><span class="label">QUALITY SCORE</span><strong id="score">--</strong></div>
+  </div>
+ </section>
 
-<div class="card">
-<h2>LIVE SIGNAL</h2>
-<div id="signal" class="signal">WAITING</div>
-<div id="status" class="status" style="text-align:center">Press ANALYZE MARKET to start.</div>
-</div>
-
-<div class="card">
-<h2>MARKET DATA</h2>
-<pre id="quote">Waiting for market data...</pre>
-</div>
-
-<div class="card">
-<h2>ANALYSIS DETAILS</h2>
-<pre id="details">No analysis yet.</pre>
-</div>
-
-<div class="footer">
-PINJOLLI TRADE BOT · SIGNAL SYSTEM<br>
-Signals are informational, not financial advice.
-</div>
-</div>
+ <section class="panel">
+  <strong>TECHNICAL INDICATORS</strong>
+  <div class="grid" style="margin-top:13px">
+   <div class="stat"><span class="label">RSI 14</span><strong id="rsi">--</strong></div>
+   <div class="stat"><span class="label">ATR 14</span><strong id="atr">--</strong></div>
+   <div class="stat"><span class="label">TREND</span><strong id="trend">--</strong></div>
+   <div class="stat"><span class="label">RISK / TRADE</span><strong>1%</strong></div>
+  </div>
+ </section>
+ <div class="small">Educational tool only. Signals can be wrong. Quality score is not a win probability. Always verify risk before trading.</div>
+</main>
+<footer>PINJOLLI TRADE BOT · POWERED BY TWELVE DATA</footer>
 
 <script>
-async function getSignal(){
- const pair=document.getElementById("pair").value;
- const tf=document.getElementById("tf").value;
- const btn=document.getElementById("run");
- const signal=document.getElementById("signal");
- const status=document.getElementById("status");
- const details=document.getElementById("details");
- const quote=document.getElementById("quote");
+const $=id=>document.getElementById(id);
+const pair="EUR/USD";
+let busy=false;
 
- btn.disabled=true;
- signal.textContent="ANALYZING...";
- status.textContent="Connecting to market data...";
- details.textContent="Please wait...";
- quote.textContent="Loading...";
+function number(v){
+ return Number.isFinite(Number(v))?Number(v).toFixed(5):"--";
+}
 
+async function api(path){
+ const r=await fetch(path);
+ const j=await r.json();
+ if(!r.ok||j.error)throw Error(j.error||"API error");
+ return j;
+}
+
+async function quote(){
  try{
-  const [s,q]=await Promise.all([
-   fetch(`/api/signal?pair=${encodeURIComponent(pair)}&tf=${tf}`),
-   fetch(`/api/quote?pair=${encodeURIComponent(pair)}`)
-  ]);
-
-  const signalData=await s.json();
-  const quoteData=await q.json();
-
-  if(!s.ok) throw new Error(signalData.error||"Signal API error");
-
-  const result=String(signalData.signal||signalData.action||"WAIT").toUpperCase();
-  signal.textContent=["BUY","SELL","WAIT"].includes(result)?result:"WAIT";
-  status.textContent="Analysis completed · "+pair+" · "+tf;
-  details.textContent=JSON.stringify(signalData,null,2);
-  quote.textContent=JSON.stringify(quoteData,null,2);
- }catch(error){
-  signal.textContent="WAIT";
-  status.textContent="Could not complete analysis.";
-  details.textContent=error.message;
-  quote.textContent="Market data unavailable.";
- }finally{
-  btn.disabled=false;
+  const q=await api("/api/quote?pair="+encodeURIComponent(pair));
+  $("price").textContent=number(q.price);
+  $("updated").textContent="Provider: "+q.provider+" · Updated: "+new Date(q.fetchedAt*1000).toLocaleTimeString();
+ }catch(e){
+  $("price").textContent="Unavailable";
+  $("updated").textContent=e.message;
  }
 }
+
+function draw(candles){
+ const canvas=$("chart"),ctx=canvas.getContext("2d");
+ const w=canvas.width,h=canvas.height;
+ ctx.clearRect(0,0,w,h);
+ if(!candles||candles.length<2){
+  ctx.fillStyle="#8291a7";ctx.fillText("No candle data",20,30);return;
+ }
+ const data=candles.slice(-55);
+ const min=Math.min(...data.map(x=>x.l));
+ const max=Math.max(...data.map(x=>x.h));
+ const range=max-min||0.0001;
+ const y=v=>h-15-(v-min)/range*(h-30);
+ ctx.strokeStyle="#26354a";ctx.lineWidth=1;
+ for(let i=1;i<5;i++){
+  const yy=i*h/5;ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(w,yy);ctx.stroke();
+ }
+ const step=w/data.length;
+ data.forEach((c,i)=>{
+  const x=i*step+step/2;
+  const up=c.c>=c.o;
+  ctx.strokeStyle=up?"#32d69a":"#ff6474";
+  ctx.fillStyle=ctx.strokeStyle;
+  ctx.beginPath();ctx.moveTo(x,y(c.h));ctx.lineTo(x,y(c.l));ctx.stroke();
+  const top=Math.min(y(c.o),y(c.c));
+  const height=Math.max(2,Math.abs(y(c.o)-y(c.c)));
+  ctx.fillRect(x-step*.3,top,step*.6,height);
+ });
+}
+
+async function analyze(){
+ if(busy)return;
+ busy=true;$("analyze").disabled=true;
+ $("signal").textContent="ANALYZING...";
+ $("reason").textContent="Checking market data...";
+ try{
+  const tf=$("tf").value;
+  const [s,c]=await Promise.all([
+   api("/api/signal?pair=EUR%2FUSD&tf="+tf),
+   api("/api/candles?pair=EUR%2FUSD&tf="+tf)
+  ]);
+  const side=String(s.signal||"WAIT").toUpperCase();
+  $("signal").textContent=side;
+  $("signal").className="signal "+(side==="BUY"?"buy":side==="SELL"?"sell":"wait");
+  $("reason").textContent=s.reason||s.warning||"Analysis completed.";
+  $("entry").textContent=number(s.entry);
+  $("sl").textContent=number(s.stopLoss);
+  $("tp1").textContent=number(s.takeProfit1);
+  $("tp2").textContent=number(s.takeProfit2);
+  $("tp3").textContent=number(s.takeProfit3);
+  $("score").textContent=s.qualityScore!=null?s.qualityScore+"/100":"--";
+  $("rsi").textContent=c.rsi14??"--";
+  $("atr").textContent=number(c.atr14);
+  $("trend").textContent=s.trend||"--";
+  draw(c.candles);
+ }catch(e){
+  $("signal").textContent="WAIT";
+  $("signal").className="signal wait";
+  $("reason").textContent="Data unavailable: "+e.message;
+  ["entry","sl","tp1","tp2","tp3","score","rsi","atr","trend"].forEach(id=>$(id).textContent="--");
+ }finally{
+  busy=false;$("analyze").disabled=false;
+ }
+}
+
+$("analyze").addEventListener("click",analyze);
+$("tf").addEventListener("change",analyze);
+quote();
+analyze();
+setInterval(quote,15000);
 </script>
 </body>
 </html>
