@@ -1,4 +1,5 @@
-import { C, evaluate, HTF } from "./engine";
+
+import { C, evaluate } from "./engine";
 
 interface Env {
   TWELVEDATA_KEY: string;
@@ -15,6 +16,22 @@ const INTERVALS: Record<string, string> = {
   D1: "1day"
 };
 
+const SECONDS: Record<string, number> = {
+  M15: 900,
+  M30: 1800,
+  H1: 3600,
+  H4: 14400,
+  D1: 86400
+};
+
+const HIGHER: Record<string, string> = {
+  M15: "H1",
+  M30: "H1",
+  H1: "H4",
+  H4: "D1",
+  D1: "D1"
+};
+
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -25,17 +42,18 @@ function json(data: unknown, status = 200) {
   });
 }
 
-async function twelveData(
-  endpoint: string,
-  params: Record<string, string>,
+async function getCandles(
+  tf: string,
   key: string
-) {
-  const url = new URL(`https://api.twelvedata.com/${endpoint}`);
+): Promise<C[]> {
+  const url = new URL(
+    "https://api.twelvedata.com/time_series"
+  );
 
-  for (const [name, value] of Object.entries(params)) {
-    url.searchParams.set(name, value);
-  }
-
+  url.searchParams.set("symbol", SYMBOL);
+  url.searchParams.set("interval", INTERVALS[tf]);
+  url.searchParams.set("outputsize", "400");
+  url.searchParams.set("timezone", "UTC");
   url.searchParams.set("apikey", key);
 
   const response = await fetch(url.toString());
@@ -44,24 +62,6 @@ async function twelveData(
   if (!response.ok || data.status === "error" || data.code) {
     throw new Error(data.message || "Twelve Data error");
   }
-
-  return data;
-}
-
-async function getCandles(
-  interval: string,
-  key: string
-): Promise<C[]> {
-  const data = await twelveData(
-    "time_series",
-    {
-      symbol: SYMBOL,
-      interval,
-      outputsize: "250",
-      timezone: "UTC"
-    },
-    key
-  );
 
   if (!Array.isArray(data.values)) {
     throw new Error("Candle data unavailable");
@@ -85,13 +85,46 @@ async function getCandles(
     .sort((a: C, b: C) => a.t - b.t);
 }
 
+function aggregateCandles(
+  candles: C[],
+  sourceTf: string,
+  targetTf: string
+): C[] {
+  if (sourceTf === targetTf) return candles;
+
+  const targetSeconds = SECONDS[targetTf];
+  const groups = new Map<number, C[]>();
+
+  for (const candle of candles) {
+    const bucket =
+      Math.floor(candle.t / targetSeconds) * targetSeconds;
+
+    if (!groups.has(bucket)) groups.set(bucket, []);
+    groups.get(bucket)!.push(candle);
+  }
+
+  return Array.from(groups.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([time, group]) => ({
+      t: time,
+      o: group[0].o,
+      h: Math.max(...group.map(c => c.h)),
+      l: Math.min(...group.map(c => c.l)),
+      c: group[group.length - 1].c
+    }));
+}
+
 function calculateRSI(candles: C[], period = 14) {
   if (candles.length <= period) return null;
 
   let gains = 0;
   let losses = 0;
 
-  for (let i = candles.length - period; i < candles.length; i++) {
+  for (
+    let i = candles.length - period;
+    i < candles.length;
+    i++
+  ) {
     const change = candles[i].c - candles[i - 1].c;
 
     if (change > 0) gains += change;
@@ -100,7 +133,7 @@ function calculateRSI(candles: C[], period = 14) {
 
   if (losses === 0) return 100;
 
-  const rs = (gains / period) / (losses / period);
+  const rs = gains / losses;
   return Number((100 - 100 / (1 + rs)).toFixed(2));
 }
 
@@ -109,7 +142,11 @@ function calculateATR(candles: C[], period = 14) {
 
   const ranges: number[] = [];
 
-  for (let i = candles.length - period; i < candles.length; i++) {
+  for (
+    let i = candles.length - period;
+    i < candles.length;
+    i++
+  ) {
     const current = candles[i];
     const previous = candles[i - 1];
 
@@ -129,11 +166,16 @@ function calculateATR(candles: C[], period = 14) {
 }
 
 async function getQuote(key: string) {
-  const data = await twelveData(
-    "price",
-    { symbol: SYMBOL },
-    key
-  );
+  const url = new URL("https://api.twelvedata.com/price");
+  url.searchParams.set("symbol", SYMBOL);
+  url.searchParams.set("apikey", key);
+
+  const response = await fetch(url.toString());
+  const data: any = await response.json();
+
+  if (!response.ok || data.status === "error" || data.code) {
+    throw new Error(data.message || "Price unavailable");
+  }
 
   return Number(data.price);
 }
@@ -173,14 +215,13 @@ export default {
 
       if (path === "/api/candles") {
         const tf = url.searchParams.get("tf") || "M15";
-        const interval = INTERVALS[tf];
 
-        if (!interval) {
+        if (!INTERVALS[tf]) {
           return json({ error: "Invalid timeframe" }, 400);
         }
 
         const candles = await getCandles(
-          interval,
+          tf,
           env.TWELVEDATA_KEY
         );
 
@@ -193,25 +234,25 @@ export default {
 
       if (path === "/api/signal") {
         const tf = url.searchParams.get("tf") || "M15";
-        const interval = INTERVALS[tf];
-        const higherTf = HTF[tf];
 
-        if (!interval || !higherTf || !INTERVALS[higherTf]) {
+        if (!INTERVALS[tf]) {
           return json({ error: "Invalid timeframe" }, 400);
         }
 
+        // Vetëm një kërkesë te Twelve Data
         const candles = await getCandles(
-          interval,
+          tf,
           env.TWELVEDATA_KEY
         );
 
-        const higherCandles =
-          higherTf === tf
-            ? candles
-            : await getCandles(
-                INTERVALS[higherTf],
-                env.TWELVEDATA_KEY
-              );
+        // Llogarit timeframe më të lartë lokalisht
+        const higherTf = HIGHER[tf];
+
+        const higherCandles = aggregateCandles(
+          candles,
+          tf,
+          higherTf
+        );
 
         const result = evaluate(
           candles,
