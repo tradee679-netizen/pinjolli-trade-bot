@@ -3,29 +3,32 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PINJOLLI TRADE BOT</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#080c16;color:#f3f5fa;font-family:Arial,sans-serif}
 header{padding:20px;background:#101827;border-bottom:1px solid #c69b42}
-.brand{font-size:23px;font-weight:900;letter-spacing:2px;color:#e6bd65}
-.sub{color:#8793a8;font-size:11px;margin-top:5px}
-main{max-width:900px;margin:auto;padding:16px}
-.panel{background:#111b2b;border:1px solid #26354a;border-radius:14px;padding:16px;margin-bottom:15px}
+.brand{font-size:22px;font-weight:900;letter-spacing:2px;color:#e6bd65}
+.sub,.label,.small{color:#91a0b5}
+.sub{font-size:11px;margin-top:5px}
+main{max-width:900px;margin:auto;padding:15px}
+.panel{background:#111b2b;border:1px solid #26354a;border-radius:14px;padding:16px;margin-bottom:14px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.label{font-size:11px;color:#91a0b5}
+.label{font-size:11px}
 .price{font-size:29px;font-weight:bold;color:#e9c36e;margin:10px 0}
 select,button{background:#1c2a3e;color:white;border:1px solid #52617a;padding:12px;border-radius:8px}
 button{background:#c49a45;color:#111;font-weight:bold;width:100%;margin-top:12px}
-.signal{font-size:27px;font-weight:900;margin:12px 0}
+button:disabled{opacity:.5}
+.signal{font-size:29px;font-weight:900;margin:12px 0}
 .wait{color:#e8c36b}.buy{color:#35d69a}.sell{color:#ff6474}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .stat{background:#19263a;padding:13px;border-radius:9px}
-.stat strong{display:block;margin-top:7px;font-size:17px}
+.stat strong{display:block;margin-top:7px;font-size:17px;overflow-wrap:anywhere}
 canvas{width:100%;height:260px;background:#0a1220;border-radius:9px}
-.small{font-size:11px;color:#8291a7;line-height:1.6}
+.small{font-size:11px;line-height:1.6}
 footer{text-align:center;color:#65748a;font-size:11px;padding:20px}
+@media(min-width:600px){.grid{grid-template-columns:repeat(3,1fr)}}
 </style>
 </head>
 <body>
@@ -34,92 +37,70 @@ footer{text-align:center;color:#65748a;font-size:11px;padding:20px}
  <div class="sub">PROFESSIONAL FOREX SIGNAL SYSTEM</div>
 </header>
 <main>
- <section class="panel">
-  <div class="row">
-   <div>
-    <div class="label">TRADING PAIR</div>
-    <div style="font-size:20px;font-weight:bold;margin-top:6px">EUR / USD</div>
-   </div>
-   <div>
-    <div class="label">TIMEFRAME</div>
-    <select id="tf">
-     <option>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option>
-    </select>
-   </div>
+<section class="panel">
+ <div class="row">
+  <div><div class="label">TRADING PAIR</div><strong>EUR / USD</strong></div>
+  <div><div class="label">TIMEFRAME</div>
+   <select id="tf">
+    <option>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option>
+   </select>
   </div>
-  <div class="label" style="margin-top:18px">LIVE MARKET PRICE</div>
-  <div class="price" id="price">Loading...</div>
-  <div class="small" id="updated">Connecting to Twelve Data...</div>
- </section>
+ </div>
+ <div class="label" style="margin-top:18px">LIVE MARKET PRICE</div>
+ <div class="price" id="price">Loading...</div>
+ <div class="small" id="updated">Connecting...</div>
+</section>
 
- <section class="panel">
-  <div class="row">
-   <strong>MARKET CHART</strong>
-   <span class="label">EUR/USD</span>
-  </div>
-  <canvas id="chart" width="850" height="260"></canvas>
-  <div class="small">Real market candles from Twelve Data. Refresh depends on provider availability.</div>
- </section>
+<section class="panel">
+ <div class="row"><strong>MARKET CHART</strong><span class="label">EUR/USD</span></div>
+ <canvas id="chart" width="850" height="260"></canvas>
+ <div class="small">Candles supplied by Twelve Data.</div>
+</section>
 
- <section class="panel">
-  <div class="label">AI MARKET ANALYSIS</div>
-  <div class="signal wait" id="signal">WAIT</div>
-  <div class="small" id="reason">Press ANALYZE MARKET to check conditions.</div>
-  <button id="analyze">ANALYZE MARKET</button>
- </section>
+<section class="panel">
+ <div class="label">AI MARKET ANALYSIS</div>
+ <div class="signal wait" id="signal">WAIT</div>
+ <div class="small" id="reason">Press ANALYZE MARKET.</div>
+ <button id="analyze">ANALYZE MARKET</button>
+</section>
 
- <section class="panel">
-  <strong>TRADE LEVELS</strong>
-  <div class="grid" style="margin-top:13px">
-   <div class="stat"><span class="label">ENTRY</span><strong id="entry">--</strong></div>
-   <div class="stat"><span class="label">STOP LOSS</span><strong id="sl">--</strong></div>
-   <div class="stat"><span class="label">TAKE PROFIT 1</span><strong id="tp1">--</strong></div>
-   <div class="stat"><span class="label">TAKE PROFIT 2</span><strong id="tp2">--</strong></div>
-   <div class="stat"><span class="label">TAKE PROFIT 3</span><strong id="tp3">--</strong></div>
-   <div class="stat"><span class="label">QUALITY SCORE</span><strong id="score">--</strong></div>
-  </div>
- </section>
+<section class="panel">
+ <strong>TRADE LEVELS</strong>
+ <div class="grid" style="margin-top:13px">
+  <div class="stat"><span class="label">ENTRY</span><strong id="entry">--</strong></div>
+  <div class="stat"><span class="label">STOP LOSS</span><strong id="sl">--</strong></div>
+  <div class="stat"><span class="label">TAKE PROFIT 1</span><strong id="tp1">--</strong></div>
+  <div class="stat"><span class="label">TAKE PROFIT 2</span><strong id="tp2">--</strong></div>
+  <div class="stat"><span class="label">TAKE PROFIT 3</span><strong id="tp3">--</strong></div>
+  <div class="stat"><span class="label">QUALITY SCORE</span><strong id="score">--</strong></div>
+ </div>
+</section>
 
- <section class="panel">
-  <strong>TECHNICAL INDICATORS</strong>
-  <div class="grid" style="margin-top:13px">
-   <div class="stat"><span class="label">RSI 14</span><strong id="rsi">--</strong></div>
-   <div class="stat"><span class="label">ATR 14</span><strong id="atr">--</strong></div>
-   <div class="stat"><span class="label">TREND</span><strong id="trend">--</strong></div>
-   <div class="stat"><span class="label">RISK / TRADE</span><strong>1%</strong></div>
-  </div>
- </section>
- <div class="small">Educational tool only. Signals can be wrong. Quality score is not a win probability. Always verify risk before trading.</div>
+<section class="panel">
+ <strong>TECHNICAL INDICATORS</strong>
+ <div class="grid" style="margin-top:13px">
+  <div class="stat"><span class="label">RSI 14</span><strong id="rsi">--</strong></div>
+  <div class="stat"><span class="label">ATR 14</span><strong id="atr">--</strong></div>
+  <div class="stat"><span class="label">TREND</span><strong id="trend">--</strong></div>
+  <div class="stat"><span class="label">RISK / TRADE</span><strong>1%</strong></div>
+ </div>
+</section>
+<div class="small">Educational tool only. Signals can be wrong. Quality score is not a win probability. Verify risk before trading.</div>
 </main>
 <footer>PINJOLLI TRADE BOT · POWERED BY TWELVE DATA</footer>
 
 <script>
 const $=id=>document.getElementById(id);
-const pair="EUR/USD";
 let busy=false;
-
-function number(v){
- return Number.isFinite(Number(v))?Number(v).toFixed(5):"--";
+function fmt(v){
+ return v!==null&&v!==undefined&&Number.isFinite(Number(v))?Number(v).toFixed(5):"--";
 }
-
 async function api(path){
  const r=await fetch(path);
  const j=await r.json();
  if(!r.ok||j.error)throw Error(j.error||"API error");
  return j;
 }
-
-async function quote(){
- try{
-  const q=await api("/api/quote?pair="+encodeURIComponent(pair));
-  $("price").textContent=number(q.price);
-  $("updated").textContent="Provider: "+q.provider+" · Updated: "+new Date(q.fetchedAt*1000).toLocaleTimeString();
- }catch(e){
-  $("price").textContent="Unavailable";
-  $("updated").textContent=e.message;
- }
-}
-
 function draw(candles){
  const canvas=$("chart"),ctx=canvas.getContext("2d");
  const w=canvas.width,h=canvas.height;
@@ -130,65 +111,69 @@ function draw(candles){
  const data=candles.slice(-55);
  const min=Math.min(...data.map(x=>x.l));
  const max=Math.max(...data.map(x=>x.h));
- const range=max-min||0.0001;
+ const range=max-min||.0001;
  const y=v=>h-15-(v-min)/range*(h-30);
- ctx.strokeStyle="#26354a";ctx.lineWidth=1;
+ ctx.strokeStyle="#26354a";
  for(let i=1;i<5;i++){
   const yy=i*h/5;ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(w,yy);ctx.stroke();
  }
  const step=w/data.length;
  data.forEach((c,i)=>{
   const x=i*step+step/2;
-  const up=c.c>=c.o;
-  ctx.strokeStyle=up?"#32d69a":"#ff6474";
+  ctx.strokeStyle=c.c>=c.o?"#32d69a":"#ff6474";
   ctx.fillStyle=ctx.strokeStyle;
   ctx.beginPath();ctx.moveTo(x,y(c.h));ctx.lineTo(x,y(c.l));ctx.stroke();
   const top=Math.min(y(c.o),y(c.c));
-  const height=Math.max(2,Math.abs(y(c.o)-y(c.c)));
-  ctx.fillRect(x-step*.3,top,step*.6,height);
+  ctx.fillRect(x-step*.3,top,step*.6,Math.max(2,Math.abs(y(c.o)-y(c.c))));
  });
 }
-
+async function quote(){
+ try{
+  const q=await api("/api/quote?pair=EUR%2FUSD");
+  $("price").textContent=fmt(q.price);
+  $("updated").textContent="Twelve Data · "+new Date(q.fetchedAt*1000).toLocaleTimeString();
+ }catch(e){
+  $("updated").textContent=e.message;
+ }
+}
 async function analyze(){
  if(busy)return;
- busy=true;$("analyze").disabled=true;
+ busy=true;
+ $("analyze").disabled=true;
  $("signal").textContent="ANALYZING...";
- $("reason").textContent="Checking market data...";
+ $("reason").textContent="Checking market conditions...";
  try{
   const tf=$("tf").value;
-  const [s,c]=await Promise.all([
-   api("/api/signal?pair=EUR%2FUSD&tf="+tf),
-   api("/api/candles?pair=EUR%2FUSD&tf="+tf)
-  ]);
+  const s=await api("/api/signal?pair=EUR%2FUSD&tf="+tf);
   const side=String(s.signal||"WAIT").toUpperCase();
   $("signal").textContent=side;
   $("signal").className="signal "+(side==="BUY"?"buy":side==="SELL"?"sell":"wait");
   $("reason").textContent=s.reason||s.warning||"Analysis completed.";
-  $("entry").textContent=number(s.entry);
-  $("sl").textContent=number(s.stopLoss);
-  $("tp1").textContent=number(s.takeProfit1);
-  $("tp2").textContent=number(s.takeProfit2);
-  $("tp3").textContent=number(s.takeProfit3);
+  $("entry").textContent=fmt(s.entry);
+  $("sl").textContent=fmt(s.stopLoss);
+  $("tp1").textContent=fmt(s.takeProfit1);
+  $("tp2").textContent=fmt(s.takeProfit2);
+  $("tp3").textContent=fmt(s.takeProfit3);
   $("score").textContent=s.qualityScore!=null?s.qualityScore+"/100":"--";
-  $("rsi").textContent=c.rsi14??"--";
-  $("atr").textContent=number(c.atr14);
+  $("rsi").textContent=s.rsi14??"--";
+  $("atr").textContent=fmt(s.atr14);
   $("trend").textContent=s.trend||"--";
-  draw(c.candles);
+  draw(s.candles);
  }catch(e){
   $("signal").textContent="WAIT";
   $("signal").className="signal wait";
   $("reason").textContent="Data unavailable: "+e.message;
   ["entry","sl","tp1","tp2","tp3","score","rsi","atr","trend"].forEach(id=>$(id).textContent="--");
  }finally{
-  busy=false;$("analyze").disabled=false;
+  busy=false;
+  $("analyze").disabled=false;
  }
 }
-
 $("analyze").addEventListener("click",analyze);
 $("tf").addEventListener("change",analyze);
 quote();
 analyze();
-setInterval(quote,15000);
+setInterval(quote,60000);
 </script>
 </body>
 </html>
