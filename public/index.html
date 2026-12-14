@@ -1,0 +1,127 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#080b12">
+<title>PINJOLLI TRADE BOT</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080b12;color:#f5f7fb;font-family:Arial,sans-serif;padding:20px}
+.container{max-width:650px;margin:auto}
+header{text-align:center;padding:25px 0}
+.logo{font-size:30px;font-weight:900;color:#d8b45b;letter-spacing:2px}
+.sub{color:#8490a5;font-size:12px;letter-spacing:3px;margin-top:8px}
+.card{background:#111824;border:1px solid #263246;border-radius:16px;padding:20px;margin:16px 0}
+h2{font-size:15px;color:#d8b45b;margin-top:0}
+label{display:block;color:#9da9ba;font-size:12px;margin:14px 0 7px}
+select,button{width:100%;padding:14px;border-radius:10px;border:1px solid #344158;background:#0a101a;color:white;font-size:15px}
+button{background:#c49b42;color:#090d14;font-weight:bold;border:0;margin-top:18px}
+button:disabled{opacity:.5}
+.status{color:#9da9ba;font-size:13px}
+.signal{font-size:30px;font-weight:900;text-align:center;padding:18px;color:#d8b45b}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#b8c5d8;font-size:12px;line-height:1.6}
+.footer{text-align:center;color:#69768a;font-size:11px;padding:25px}
+</style>
+</head>
+<body>
+<div class="container">
+<header>
+<div class="logo">PINJOLLI</div>
+<div style="font-size:19px;font-weight:bold">TRADE BOT</div>
+<div class="sub">PROFESSIONAL FOREX SIGNALS</div>
+</header>
+
+<div class="card">
+<h2>MARKET SETTINGS</h2>
+<label>Currency Pair</label>
+<select id="pair">
+<option>EUR/USD</option>
+<option>GBP/USD</option>
+<option>USD/JPY</option>
+<option>USD/CHF</option>
+<option>AUD/USD</option>
+<option>USD/CAD</option>
+<option>NZD/USD</option>
+<option>XAU/USD</option>
+</select>
+
+<label>Timeframe</label>
+<select id="tf">
+<option>M15</option>
+<option>M30</option>
+<option>H1</option>
+<option>H4</option>
+<option>D1</option>
+</select>
+
+<button id="run" onclick="getSignal()">ANALYZE MARKET</button>
+</div>
+
+<div class="card">
+<h2>LIVE SIGNAL</h2>
+<div id="signal" class="signal">WAITING</div>
+<div id="status" class="status" style="text-align:center">Press ANALYZE MARKET to start.</div>
+</div>
+
+<div class="card">
+<h2>MARKET DATA</h2>
+<pre id="quote">Waiting for market data...</pre>
+</div>
+
+<div class="card">
+<h2>ANALYSIS DETAILS</h2>
+<pre id="details">No analysis yet.</pre>
+</div>
+
+<div class="footer">
+PINJOLLI TRADE BOT · SIGNAL SYSTEM<br>
+Signals are informational, not financial advice.
+</div>
+</div>
+
+<script>
+async function getSignal(){
+ const pair=document.getElementById("pair").value;
+ const tf=document.getElementById("tf").value;
+ const btn=document.getElementById("run");
+ const signal=document.getElementById("signal");
+ const status=document.getElementById("status");
+ const details=document.getElementById("details");
+ const quote=document.getElementById("quote");
+
+ btn.disabled=true;
+ signal.textContent="ANALYZING...";
+ status.textContent="Connecting to market data...";
+ details.textContent="Please wait...";
+ quote.textContent="Loading...";
+
+ try{
+  const [s,q]=await Promise.all([
+   fetch(`/api/signal?pair=${encodeURIComponent(pair)}&tf=${tf}`),
+   fetch(`/api/quote?pair=${encodeURIComponent(pair)}`)
+  ]);
+
+  const signalData=await s.json();
+  const quoteData=await q.json();
+
+  if(!s.ok) throw new Error(signalData.error||"Signal API error");
+
+  const result=String(signalData.signal||signalData.action||"WAIT").toUpperCase();
+  signal.textContent=["BUY","SELL","WAIT"].includes(result)?result:"WAIT";
+  status.textContent="Analysis completed · "+pair+" · "+tf;
+  details.textContent=JSON.stringify(signalData,null,2);
+  quote.textContent=JSON.stringify(quoteData,null,2);
+ }catch(error){
+  signal.textContent="WAIT";
+  status.textContent="Could not complete analysis.";
+  details.textContent=error.message;
+  quote.textContent="Market data unavailable.";
+ }finally{
+  btn.disabled=false;
+ }
+}
+</script>
+</body>
+</html>
