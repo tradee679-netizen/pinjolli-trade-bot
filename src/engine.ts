@@ -84,11 +84,13 @@ function atr(candles: C[], period = 14): number | null {
     const current = candles[i];
     const previous = candles[i - 1];
 
-    ranges.push(Math.max(
-      current.h - current.l,
-      Math.abs(current.h - previous.c),
-      Math.abs(current.l - previous.c)
-    ));
+    ranges.push(
+      Math.max(
+        current.h - current.l,
+        Math.abs(current.h - previous.c),
+        Math.abs(current.l - previous.c)
+      )
+    );
   }
 
   return ranges.reduce((a, b) => a + b, 0) / period;
@@ -115,7 +117,7 @@ function wait(reason: string, score = 0) {
   return {
     signal: "WAIT" as Signal,
     reason,
-    warning: "No trade until conditions are confirmed",
+    warning: "Wait for confirmed market conditions",
     qualityScore: score
   };
 }
@@ -156,7 +158,6 @@ export function evaluate(
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
 
-  // Adaptive trend filter: EMA200, EMA100, or EMA50
   const baselinePeriod =
     closes.length >= 200 ? 200 :
     closes.length >= 100 ? 100 : 50;
@@ -170,20 +171,19 @@ export function evaluate(
   const currentMacd = macd(closes);
   const currentAtr = atr(candles);
 
-const missing = [];
-
-if (ema20 === null) missing.push("EMA20");
-if (ema50 === null) missing.push("EMA50");
-if (baseline === null) missing.push("BASELINE");
-if (higher20 === null) missing.push("HIGHER EMA20");
-if (higher50 === null) missing.push("HIGHER EMA50");
-if (currentRsi === null) missing.push("RSI");
-if (currentMacd === null) missing.push("MACD");
-if (currentAtr === null || currentAtr <= 0) missing.push("ATR");
-
-if (missing.length > 0) {
-  return wait("Missing indicators: " + missing.join(", "));
-}
+  if (
+    ema20 === null ||
+    ema50 === null ||
+    baseline === null ||
+    higher20 === null ||
+    higher50 === null ||
+    currentRsi === null ||
+    currentMacd === null ||
+    currentAtr === null ||
+    currentAtr <= 0
+  ) {
+    return wait("Indicators are not ready");
+  }
 
   const recent = candles.slice(-21, -1);
   const recentHigh = Math.max(...recent.map(c => c.h));
@@ -193,21 +193,24 @@ if (missing.length > 0) {
   const bearishBreak = last.c < recentLow;
 
   const bullishTrend =
-    ema20 > ema50 && ema50 > baseline && last.c > baseline;
+    ema20 > ema50 && last.c > ema50;
 
   const bearishTrend =
-    ema20 < ema50 && ema50 < baseline && last.c < baseline;
+    ema20 < ema50 && last.c < ema50;
+
+  const bullishBaseline = last.c > baseline;
+  const bearishBaseline = last.c < baseline;
 
   const bullishHigher = higher20 > higher50;
   const bearishHigher = higher20 < higher50;
 
   const bullishMomentum =
     currentRsi >= 50 &&
-    currentRsi <= 72 &&
+    currentRsi <= 75 &&
     currentMacd.histogram > 0;
 
   const bearishMomentum =
-    currentRsi >= 28 &&
+    currentRsi >= 25 &&
     currentRsi <= 50 &&
     currentMacd.histogram < 0;
 
@@ -222,6 +225,9 @@ if (missing.length > 0) {
 
   if (bullishTrend) buyScore += 2;
   if (bearishTrend) sellScore += 2;
+
+  if (bullishBaseline) buyScore += 1;
+  if (bearishBaseline) sellScore += 1;
 
   if (bullishHigher) buyScore += 2;
   if (bearishHigher) sellScore += 2;
@@ -238,39 +244,42 @@ if (missing.length > 0) {
   const bestScore = Math.max(buyScore, sellScore);
   const difference = Math.abs(buyScore - sellScore);
 
+  const bullish = buyScore > sellScore;
+  const selectedScore = bullish ? buyScore : sellScore;
+
   if (bestScore < 5 || difference < 2) {
     return wait(
-      "Waiting for stronger Gold confirmation",
+      `Waiting for confirmation | BUY ${buyScore}/10 | SELL ${sellScore}/10`,
       bestScore * 10
     );
   }
 
-  const bullish = buyScore > sellScore;
-  const score = bullish ? buyScore : sellScore;
   const direction = bullish ? 1 : -1;
-
   const entry = last.c;
+
   const stopDistance = currentAtr * 1.5;
+
   const stopLoss = entry - direction * stopDistance;
+
+  const takeProfit1 = entry + direction * stopDistance;
+  const takeProfit2 = entry + direction * stopDistance * 1.5;
+  const takeProfit3 = entry + direction * stopDistance * 2;
 
   return {
     signal: (bullish ? "BUY" : "SELL") as Signal,
-    reason: "Gold trend, momentum and structure analysis",
-    warning: "Confirm spread and risk before manual MT5 execution",
-    qualityScore: Math.min(100, score * 10),
+
+    reason: "Multi-indicator Gold trend and momentum analysis",
+
+    warning: "Manual MT5 only. Confirm spread, volatility and risk.",
+
+    qualityScore: Math.min(100, selectedScore * 10),
 
     entry: Number(entry.toFixed(2)),
     stopLoss: Number(stopLoss.toFixed(2)),
 
-    takeProfit1: Number(
-      (entry + direction * stopDistance).toFixed(2)
-    ),
-    takeProfit2: Number(
-      (entry + direction * stopDistance * 1.5).toFixed(2)
-    ),
-    takeProfit3: Number(
-      (entry + direction * stopDistance * 2).toFixed(2)
-    ),
+    takeProfit1: Number(takeProfit1.toFixed(2)),
+    takeProfit2: Number(takeProfit2.toFixed(2)),
+    takeProfit3: Number(takeProfit3.toFixed(2)),
 
     riskPercent: 0.5,
     riskReward: "1:2",
@@ -284,13 +293,15 @@ if (missing.length > 0) {
     indicators: {
       EMA20: Number(ema20.toFixed(2)),
       EMA50: Number(ema50.toFixed(2)),
-      EMA200: Number(baseline.toFixed(2)),
-      TrendFilter: `EMA${baselinePeriod}`,
+      Baseline: Number(baseline.toFixed(2)),
+      BaselinePeriod: baselinePeriod,
       HigherEMA20: Number(higher20.toFixed(2)),
       HigherEMA50: Number(higher50.toFixed(2)),
       Structure: bullish
         ? bullishBreak ? "BULLISH BREAK" : "BULLISH"
-        : bearishBreak ? "BEARISH BREAK" : "BEARISH"
+        : bearishBreak ? "BEARISH BREAK" : "BEARISH",
+      BuyScore: buyScore,
+      SellScore: sellScore
     }
   };
 }
