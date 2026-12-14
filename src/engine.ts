@@ -20,16 +20,16 @@ type Signal = "BUY" | "SELL" | "WAIT";
 function ema(values: number[], period: number): number | null {
   if (values.length < period) return null;
 
-  let value =
+  let result =
     values.slice(0, period).reduce((a, b) => a + b, 0) / period;
 
   const multiplier = 2 / (period + 1);
 
   for (let i = period; i < values.length; i++) {
-    value += (values[i] - value) * multiplier;
+    result += (values[i] - result) * multiplier;
   }
 
-  return value;
+  return result;
 }
 
 function rsi(values: number[], period = 14): number | null {
@@ -51,20 +51,17 @@ function rsi(values: number[], period = 14): number | null {
 }
 
 function macd(values: number[]) {
-  const fast: number[] = [];
-  const slow: number[] = [];
+  const line: number[] = [];
 
   for (let i = 0; i < values.length; i++) {
-    const a = ema(values.slice(0, i + 1), 12);
-    const b = ema(values.slice(0, i + 1), 26);
+    const fast = ema(values.slice(0, i + 1), 12);
+    const slow = ema(values.slice(0, i + 1), 26);
 
-    if (a !== null && b !== null) {
-      fast.push(a);
-      slow.push(b);
+    if (fast !== null && slow !== null) {
+      line.push(fast - slow);
     }
   }
 
-  const line = fast.map((v, i) => v - slow[i]);
   const signal = ema(line, 9);
 
   if (signal === null || line.length === 0) return null;
@@ -84,13 +81,13 @@ function atr(candles: C[], period = 14): number | null {
   const ranges: number[] = [];
 
   for (let i = candles.length - period; i < candles.length; i++) {
-    const c = candles[i];
-    const p = candles[i - 1];
+    const current = candles[i];
+    const previous = candles[i - 1];
 
     ranges.push(Math.max(
-      c.h - c.l,
-      Math.abs(c.h - p.c),
-      Math.abs(c.l - p.c)
+      current.h - current.l,
+      Math.abs(current.h - previous.c),
+      Math.abs(current.l - previous.c)
     ));
   }
 
@@ -98,7 +95,7 @@ function atr(candles: C[], period = 14): number | null {
 }
 
 function validate(candles: C[]): boolean {
-  return candles.length >= 2 && candles.every(c =>
+  return candles.length >= 50 && candles.every(c =>
     Number.isFinite(c.t) &&
     Number.isFinite(c.o) &&
     Number.isFinite(c.h) &&
@@ -140,12 +137,8 @@ export function evaluate(
     return wait("Invalid timeframe");
   }
 
-  if (candles.length < 50 || higherCandles.length < 25) {
-    return wait("Insufficient historical candles");
-  }
-
   if (!validate(candles) || !validate(higherCandles)) {
-    return wait("Invalid Gold market data");
+    return wait("Insufficient or invalid market data");
   }
 
   const last = candles[candles.length - 1];
@@ -162,7 +155,13 @@ export function evaluate(
 
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
-  const ema200 = ema(closes, 200);
+
+  // Adaptive trend filter: EMA200, EMA100, or EMA50
+  const baselinePeriod =
+    closes.length >= 200 ? 200 :
+    closes.length >= 100 ? 100 : 50;
+
+  const baseline = ema(closes, baselinePeriod);
 
   const higher20 = ema(higherCloses, 20);
   const higher50 = ema(higherCloses, 50);
@@ -174,7 +173,7 @@ export function evaluate(
   if (
     ema20 === null ||
     ema50 === null ||
-    ema200 === null ||
+    baseline === null ||
     higher20 === null ||
     higher50 === null ||
     currentRsi === null ||
@@ -192,19 +191,22 @@ export function evaluate(
   const bullishBreak = last.c > recentHigh;
   const bearishBreak = last.c < recentLow;
 
-  const bullishTrend = ema20 > ema50 && ema50 > ema200;
-  const bearishTrend = ema20 < ema50 && ema50 < ema200;
+  const bullishTrend =
+    ema20 > ema50 && ema50 > baseline && last.c > baseline;
+
+  const bearishTrend =
+    ema20 < ema50 && ema50 < baseline && last.c < baseline;
 
   const bullishHigher = higher20 > higher50;
   const bearishHigher = higher20 < higher50;
 
   const bullishMomentum =
     currentRsi >= 50 &&
-    currentRsi <= 70 &&
+    currentRsi <= 72 &&
     currentMacd.histogram > 0;
 
   const bearishMomentum =
-    currentRsi >= 30 &&
+    currentRsi >= 28 &&
     currentRsi <= 50 &&
     currentMacd.histogram < 0;
 
@@ -232,12 +234,13 @@ export function evaluate(
   if (bullishBreak) buyScore += 2;
   if (bearishBreak) sellScore += 2;
 
+  const bestScore = Math.max(buyScore, sellScore);
   const difference = Math.abs(buyScore - sellScore);
 
-  if (Math.max(buyScore, sellScore) < 6 || difference < 2) {
+  if (bestScore < 5 || difference < 2) {
     return wait(
-      "No sufficiently confirmed Gold setup",
-      Math.max(buyScore, sellScore) * 10
+      "Waiting for stronger Gold confirmation",
+      bestScore * 10
     );
   }
 
@@ -247,29 +250,41 @@ export function evaluate(
 
   const entry = last.c;
   const stopDistance = currentAtr * 1.5;
-
   const stopLoss = entry - direction * stopDistance;
 
   return {
     signal: (bullish ? "BUY" : "SELL") as Signal,
-    reason: "Gold trend and momentum confirmation",
-    warning: "Verify live spread and risk before manual MT5 execution",
+    reason: "Gold trend, momentum and structure analysis",
+    warning: "Confirm spread and risk before manual MT5 execution",
     qualityScore: Math.min(100, score * 10),
+
     entry: Number(entry.toFixed(2)),
     stopLoss: Number(stopLoss.toFixed(2)),
-    takeProfit1: Number((entry + direction * stopDistance).toFixed(2)),
-    takeProfit2: Number((entry + direction * stopDistance * 1.5).toFixed(2)),
-    takeProfit3: Number((entry + direction * stopDistance * 2).toFixed(2)),
+
+    takeProfit1: Number(
+      (entry + direction * stopDistance).toFixed(2)
+    ),
+    takeProfit2: Number(
+      (entry + direction * stopDistance * 1.5).toFixed(2)
+    ),
+    takeProfit3: Number(
+      (entry + direction * stopDistance * 2).toFixed(2)
+    ),
+
     riskPercent: 0.5,
     riskReward: "1:2",
+
     rsi: Number(currentRsi.toFixed(2)),
     macd: Number(currentMacd.histogram.toFixed(5)),
     atr: Number(currentAtr.toFixed(2)),
+
     trend: bullish ? "BULLISH" : "BEARISH",
+
     indicators: {
       EMA20: Number(ema20.toFixed(2)),
       EMA50: Number(ema50.toFixed(2)),
-      EMA200: Number(ema200.toFixed(2)),
+      EMA200: Number(baseline.toFixed(2)),
+      TrendFilter: `EMA${baselinePeriod}`,
       HigherEMA20: Number(higher20.toFixed(2)),
       HigherEMA50: Number(higher50.toFixed(2)),
       Structure: bullish
