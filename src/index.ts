@@ -1,11 +1,11 @@
 
-import { C, evaluate } from "./engine";
+import { C, evaluate, HTF } from "./engine";
 
 interface Env {
   ASSETS: Fetcher;
 }
 
-const SYMBOL = "EURUSD";
+const SYMBOL = "XAUUSD";
 
 const INTERVALS: Record<string, string> = {
   M15: "15m",
@@ -13,22 +13,6 @@ const INTERVALS: Record<string, string> = {
   H1: "1h",
   H4: "4h",
   D1: "1d"
-};
-
-const SECONDS: Record<string, number> = {
-  M15: 900,
-  M30: 1800,
-  H1: 3600,
-  H4: 14400,
-  D1: 86400
-};
-
-const HIGHER: Record<string, string> = {
-  M15: "H1",
-  M30: "H1",
-  H1: "H4",
-  H4: "D1",
-  D1: "D1"
 };
 
 function json(data: unknown, status = 200) {
@@ -41,34 +25,73 @@ function json(data: unknown, status = 200) {
   });
 }
 
-async function biquote(endpoint: string) {
+async function biquote(endpoint: string): Promise<any> {
   const response = await fetch(
-    `https://biquote.io/api/${endpoint}`
+    `https://biquote.io/api/${endpoint}`,
+    {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000)
+    }
   );
 
-  const data: any = await response.json();
+  const data = await response.json();
 
-  if (!response.ok || data.error || data.message) {
+  if (!response.ok || data.error) {
     throw new Error(
-      data.message || data.error || "Biquote data unavailable"
+      data.message || data.error || "Gold data unavailable"
     );
   }
 
   return data;
 }
 
+async function getQuote() {
+  const data = await biquote(`${SYMBOL}?allowStale=false`);
+
+  const price = Number(data.mid);
+  const timestamp = Date.parse(data.timestamp);
+
+  if (
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !Number.isFinite(timestamp)
+  ) {
+    throw new Error("Invalid XAUUSD quote");
+  }
+
+  return {
+    pair: "XAU/USD",
+    symbol: SYMBOL,
+    price,
+    bid: Number(data.bid),
+    ask: Number(data.ask),
+    spread: Number(data.spread),
+    timestamp: Math.floor(timestamp / 1000),
+    stale: Boolean(data.stale),
+    marketState: data.marketState,
+    quoteAgeSeconds: data.quoteAgeSeconds,
+    source: data.source,
+    provider: "Biquote"
+  };
+}
+
 async function getCandles(tf: string): Promise<C[]> {
   const interval = INTERVALS[tf];
+
+  if (!interval) {
+    throw new Error("Invalid timeframe");
+  }
 
   const data = await biquote(
     `${SYMBOL}/ohlc?interval=${interval}&limit=500`
   );
 
   if (!Array.isArray(data.bars)) {
-    throw new Error("Candle data unavailable");
+    throw new Error("XAUUSD candles unavailable");
   }
 
-  return data.bars
+  const candles: C[] = data.bars
+    .filter((item: any) => item.isOpen !== true)
     .map((item: any) => ({
       t: Math.floor(Date.parse(item.openTime) / 1000),
       o: Number(item.open),
@@ -81,38 +104,21 @@ async function getCandles(tf: string): Promise<C[]> {
       Number.isFinite(c.o) &&
       Number.isFinite(c.h) &&
       Number.isFinite(c.l) &&
-      Number.isFinite(c.c)
+      Number.isFinite(c.c) &&
+      c.o > 0 &&
+      c.h >= c.l &&
+      c.o >= c.l &&
+      c.o <= c.h &&
+      c.c >= c.l &&
+      c.c <= c.h
     )
     .sort((a: C, b: C) => a.t - b.t);
-}
 
-function aggregateCandles(
-  candles: C[],
-  sourceTf: string,
-  targetTf: string
-): C[] {
-  if (sourceTf === targetTf) return candles;
-
-  const seconds = SECONDS[targetTf];
-  const groups = new Map<number, C[]>();
-
-  for (const candle of candles) {
-    const bucket =
-      Math.floor(candle.t / seconds) * seconds;
-
-    if (!groups.has(bucket)) groups.set(bucket, []);
-    groups.get(bucket)!.push(candle);
+  if (candles.length < 30) {
+    throw new Error(`Insufficient ${tf} Gold candles`);
   }
 
-  return Array.from(groups.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([time, group]) => ({
-      t: time,
-      o: group[0].o,
-      h: Math.max(...group.map(c => c.h)),
-      l: Math.min(...group.map(c => c.l)),
-      c: group[group.length - 1].c
-    }));
+  return candles;
 }
 
 function calculateRSI(candles: C[], period = 14) {
@@ -127,14 +133,16 @@ function calculateRSI(candles: C[], period = 14) {
     i++
   ) {
     const change = candles[i].c - candles[i - 1].c;
+
     if (change > 0) gains += change;
     else losses -= change;
   }
 
   if (losses === 0) return 100;
 
-  const rs = gains / losses;
-  return Number((100 - 100 / (1 + rs)).toFixed(2));
+  return Number(
+    (100 - 100 / (1 + gains / losses)).toFixed(2)
+  );
 }
 
 function calculateATR(candles: C[], period = 14) {
@@ -161,21 +169,10 @@ function calculateATR(candles: C[], period = 14) {
 
   return Number(
     (
-      ranges.reduce((sum, value) => sum + value, 0) / period
+      ranges.reduce((sum, value) => sum + value, 0) /
+      period
     ).toFixed(5)
   );
-}
-
-async function getQuote() {
-  const data = await biquote(SYMBOL);
-
-  return {
-    price: Number(data.mid),
-    timestamp: data.timestamp,
-    stale: data.stale,
-    marketState: data.marketState,
-    source: data.source
-  };
 }
 
 export default {
@@ -192,19 +189,15 @@ export default {
         return json({
           status: "online",
           bot: "PINJOLLI TRADE BOT",
+          edition: "LIMITED EDITION PRO",
+          symbol: SYMBOL,
           provider: "Biquote",
-          pair: SYMBOL
+          mode: "MANUAL MT5"
         });
       }
 
       if (path === "/api/quote") {
-        const quote = await getQuote();
-        return json({
-          pair: "EUR/USD",
-          ...quote,
-          provider: "Biquote",
-          fetchedAt: Math.floor(Date.now() / 1000)
-        });
+        return json(await getQuote());
       }
 
       if (path === "/api/candles") {
@@ -217,6 +210,9 @@ export default {
         const candles = await getCandles(tf);
 
         return json({
+          symbol: SYMBOL,
+          pair: "XAU/USD",
+          timeframe: tf,
           candles,
           rsi14: calculateRSI(candles),
           atr14: calculateATR(candles),
@@ -231,14 +227,18 @@ export default {
           return json({ error: "Invalid timeframe" }, 400);
         }
 
-        const candles = await getCandles(tf);
-        const higherTf = HIGHER[tf];
+        const higherTf = HTF[tf];
 
-        const higherCandles = aggregateCandles(
-          candles,
-          tf,
-          higherTf
-        );
+        if (!higherTf || !INTERVALS[higherTf]) {
+          return json({ error: "Invalid confirmation timeframe" }, 400);
+        }
+
+        const [candles, higherCandles, quote] =
+          await Promise.all([
+            getCandles(tf),
+            getCandles(higherTf),
+            getQuote()
+          ]);
 
         const result = evaluate(
           candles,
@@ -248,11 +248,16 @@ export default {
 
         return json({
           ...result,
+          pair: "XAU/USD",
+          symbol: SYMBOL,
+          timeframe: tf,
+          confirmationTimeframe: higherTf,
+          currentPrice: quote.price,
+          spread: quote.spread,
+          quoteTimestamp: quote.timestamp,
           candles,
           rsi14: calculateRSI(candles),
           atr14: calculateATR(candles),
-          pair: "EUR/USD",
-          timeframe: tf,
           provider: "Biquote",
           fetchedAt: Math.floor(Date.now() / 1000)
         });
@@ -267,8 +272,10 @@ export default {
           : "Unknown server error";
 
       return json({
-        error: message,
         signal: "WAIT",
+        error: message,
+        pair: "XAU/USD",
+        symbol: SYMBOL,
         provider: "Biquote"
       }, 502);
     }
