@@ -8,8 +8,6 @@ export interface C {
 }
 
 export const HTF: Record<string, string> = {
-  M1: "M5",
-  M5: "M15",
   M15: "H1",
   M30: "H1",
   H1: "H4",
@@ -17,21 +15,13 @@ export const HTF: Record<string, string> = {
   D1: "D1"
 };
 
-const TF_SECONDS: Record<string, number> = {
-  M1: 60,
-  M5: 300,
-  M15: 900,
-  M30: 1800,
-  H1: 3600,
-  H4: 14400,
-  D1: 86400
-};
-
-export function ema(values: number[], period: number): number {
-  if (values.length < period) return NaN;
+function ema(values: number[], period: number): number | null {
+  if (values.length < period) return null;
 
   const multiplier = 2 / (period + 1);
-  let result = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  let result = values
+    .slice(0, period)
+    .reduce((sum, value) => sum + value, 0) / period;
 
   for (let i = period; i < values.length; i++) {
     result = (values[i] - result) * multiplier + result;
@@ -40,34 +30,31 @@ export function ema(values: number[], period: number): number {
   return result;
 }
 
-export function rsi(candles: C[], period = 14): number {
-  if (candles.length <= period) return NaN;
+function rsi(values: number[], period = 14): number | null {
+  if (values.length <= period) return null;
 
   let gains = 0;
   let losses = 0;
 
-  for (let i = candles.length - period; i < candles.length; i++) {
-    const change = candles[i].c - candles[i - 1].c;
+  for (let i = values.length - period; i < values.length; i++) {
+    const change = values[i] - values[i - 1];
 
     if (change > 0) gains += change;
-    else losses += Math.abs(change);
+    else losses -= change;
   }
 
-  const avgGain = gains / period;
-  const avgLoss = losses / period;
+  if (losses === 0) return 100;
 
-  if (avgLoss === 0) return 100;
-
-  const rs = avgGain / avgLoss;
+  const rs = gains / losses;
   return 100 - 100 / (1 + rs);
 }
 
-export function atr(candles: C[], period = 14): number {
-  if (candles.length <= period) return NaN;
+function atr(candles: C[], period = 14): number | null {
+  if (candles.length <= period) return null;
 
   const ranges: number[] = [];
 
-  for (let i = 1; i < candles.length; i++) {
+  for (let i = candles.length - period; i < candles.length; i++) {
     const current = candles[i];
     const previous = candles[i - 1];
 
@@ -80,40 +67,79 @@ export function atr(candles: C[], period = 14): number {
     );
   }
 
-  return ranges.slice(-period).reduce((a, b) => a + b, 0) / period;
+  return ranges.reduce((sum, value) => sum + value, 0) / period;
+}
+
+function validate(candles: C[], timeframe: string): string | null {
+  const minimum = timeframe === "M15" ? 100 :
+    timeframe === "M30" ? 100 :
+    timeframe === "H1" ? 80 :
+    timeframe === "H4" ? 60 : 50;
+
+  if (candles.length < minimum) {
+    return `Not enough candles: ${candles.length}/${minimum}`;
+  }
+
+  const latest = candles[candles.length - 1];
+  const seconds: Record<string, number> = {
+    M15: 900,
+    M30: 1800,
+    H1: 3600,
+    H4: 14400,
+    D1: 86400
+  };
+
+  if (!Number.isFinite(latest.c) || latest.c <= 0) {
+    return "Invalid market price";
+  }
+
+  if (latest.h < latest.l || latest.h < latest.c ||
+      latest.l > latest.c) {
+    return "Invalid candle values";
+  }
+
+  const age = Date.now() / 1000 - latest.t;
+
+  if (age > seconds[timeframe] * 3) {
+    return "Market data is stale";
+  }
+
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].t <= candles[i - 1].t) {
+      return "Candle order is invalid";
+    }
+  }
+
+  return null;
 }
 
 export function evaluate(
-  pair: string,
-  timeframe: string,
   candles: C[],
   higherCandles: C[],
-  now: number
+  timeframe: string
 ) {
-  const wait = (reason: string) => ({
-    pair,
-    timeframe,
-    signal: "WAIT",
-    reason,
-    entry: null,
-    stopLoss: null,
-    takeProfit: null,
-    takeProfit1: null,
-    takeProfit2: null,
-    takeProfit3: null,
-    riskPercent: 1,
-    riskReward: null,
-    qualityScore: 0,
-    trend: "UNKNOWN",
-    warning: "Educational tool only. Signals are not guaranteed."
-  });
+  const warning = validate(candles, timeframe);
 
-  if (candles.length < 200 || higherCandles.length < 50) {
-    return wait("Not enough market candles for reliable analysis.");
+  if (warning) {
+    return {
+      signal: "WAIT",
+      reason: warning,
+      warning,
+      qualityScore: 0
+    };
   }
 
-  const closes = candles.map(x => x.c);
-  const higherCloses = higherCandles.map(x => x.c);
+  if (higherCandles.length < 30) {
+    return {
+      signal: "WAIT",
+      reason: "Not enough higher timeframe data",
+      warning: "Higher timeframe confirmation unavailable",
+      qualityScore: 0
+    };
+  }
+
+  const closes = candles.map(c => c.c);
+  const higherCloses = higherCandles.map(c => c.c);
 
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
@@ -122,121 +148,97 @@ export function evaluate(
   const higherEma20 = ema(higherCloses, 20);
   const higherEma50 = ema(higherCloses, 50);
 
-  const currentRSI = rsi(candles);
-  const currentATR = atr(candles);
+  const currentRsi = rsi(closes);
+  const currentAtr = atr(candles);
 
   if (
-    !Number.isFinite(ema20) ||
-    !Number.isFinite(ema50) ||
-    !Number.isFinite(ema200) ||
-    !Number.isFinite(currentRSI) ||
-    !Number.isFinite(currentATR) ||
-    currentATR <= 0
+    ema20 === null || ema50 === null ||
+    ema200 === null || higherEma20 === null ||
+    higherEma50 === null || currentRsi === null ||
+    currentAtr === null || currentAtr <= 0
   ) {
-    return wait("Technical indicators could not be calculated.");
+    return {
+      signal: "WAIT",
+      reason: "Indicators unavailable",
+      warning: "Insufficient valid data",
+      qualityScore: 0
+    };
   }
 
   const last = candles[candles.length - 1];
   const previous = candles[candles.length - 2];
 
-  const interval = TF_SECONDS[timeframe];
-
-  if (!interval) return wait("Unsupported timeframe.");
-
-  const age = now - last.t;
-
-  if (age > interval * 3 + 120 || age < -120) {
-    return wait("Market candle data is outdated. Waiting for fresh data.");
-  }
+  const higherBullish = higherEma20 > higherEma50;
+  const higherBearish = higherEma20 < higherEma50;
 
   const bullish =
     ema20 > ema50 &&
     ema50 > ema200 &&
-    higherEma20 > higherEma50;
+    higherBullish &&
+    currentRsi >= 52 &&
+    currentRsi <= 68 &&
+    last.c > last.o &&
+    last.c > previous.c;
 
   const bearish =
     ema20 < ema50 &&
     ema50 < ema200 &&
-    higherEma20 < higherEma50;
-
-  const bullishCandle =
-    last.c > last.o &&
-    last.c > previous.c;
-
-  const bearishCandle =
+    higherBearish &&
+    currentRsi >= 32 &&
+    currentRsi <= 48 &&
     last.c < last.o &&
     last.c < previous.c;
 
-  let score = 0;
+  let qualityScore = 0;
+  if (bullish || bearish) qualityScore = 75;
+  else if (ema20 > ema50 || ema20 < ema50) qualityScore = 40;
 
-  if (bullish || bearish) score += 40;
-  if (bullish && currentRSI >= 52 && currentRSI <= 68) score += 25;
-  if (bearish && currentRSI >= 32 && currentRSI <= 48) score += 25;
-  if (bullish && bullishCandle) score += 25;
-  if (bearish && bearishCandle) score += 25;
-  if (last.c > ema20 && bullish) score += 10;
-  if (last.c < ema20 && bearish) score += 10;
-
-  score = Math.min(score, 100);
-
-  let signal = "WAIT";
-
-  if (bullish && bullishCandle && currentRSI >= 52 && currentRSI <= 68 && score >= 75) {
-    signal = "BUY";
-  }
-
-  if (bearish && bearishCandle && currentRSI >= 32 && currentRSI <= 48 && score >= 75) {
-    signal = "SELL";
-  }
-
-  const trend = bullish ? "BULLISH" : bearish ? "BEARISH" : "SIDEWAYS";
-
-  if (signal === "WAIT") {
+  if (!bullish && !bearish) {
     return {
-      ...wait("Market conditions are not strong enough for an entry."),
-      trend,
-      qualityScore: score,
-      rsi: Number(currentRSI.toFixed(2)),
-      atr: currentATR
+      signal: "WAIT",
+      reason: "Trend confirmation is not strong enough",
+      warning: "No high-quality setup detected",
+      qualityScore,
+      rsi: Number(currentRsi.toFixed(2)),
+      atr: Number(currentAtr.toFixed(5)),
+      trend: ema20 > ema50 ? "BULLISH" : "BEARISH"
     };
   }
 
+  const signal = bullish ? "BUY" : "SELL";
   const entry = last.c;
-  const risk = currentATR * 1.5;
+  const distance = currentAtr * 1.5;
 
-  const stopLoss = signal === "BUY"
-    ? entry - risk
-    : entry + risk;
+  const stopLoss = bullish
+    ? entry - distance
+    : entry + distance;
 
-  const takeProfit1 = signal === "BUY"
-    ? entry + risk
-    : entry - risk;
+  const takeProfit1 = bullish
+    ? entry + distance
+    : entry - distance;
 
-  const takeProfit2 = signal === "BUY"
-    ? entry + risk * 1.5
-    : entry - risk * 1.5;
+  const takeProfit2 = bullish
+    ? entry + distance * 1.5
+    : entry - distance * 1.5;
 
-  const takeProfit3 = signal === "BUY"
-    ? entry + risk * 2
-    : entry - risk * 2;
+  const takeProfit3 = bullish
+    ? entry + distance * 2
+    : entry - distance * 2;
 
   return {
-    pair,
-    timeframe,
     signal,
-    reason: "Trend, higher timeframe, RSI and candle confirmation aligned.",
-    entry,
-    stopLoss,
-    takeProfit: takeProfit2,
-    takeProfit1,
-    takeProfit2,
-    takeProfit3,
+    entry: Number(entry.toFixed(5)),
+    stopLoss: Number(stopLoss.toFixed(5)),
+    takeProfit1: Number(takeProfit1.toFixed(5)),
+    takeProfit2: Number(takeProfit2.toFixed(5)),
+    takeProfit3: Number(takeProfit3.toFixed(5)),
     riskPercent: 1,
     riskReward: "1:2",
-    qualityScore: score,
-    trend,
-    rsi: Number(currentRSI.toFixed(2)),
-    atr: currentATR,
-    warning: "Educational tool only. Signals are not guaranteed."
+    qualityScore,
+    rsi: Number(currentRsi.toFixed(2)),
+    atr: Number(currentAtr.toFixed(5)),
+    trend: bullish ? "BULLISH" : "BEARISH",
+    reason: "Trend, momentum and higher timeframe conditions aligned",
+    warning: "Signal is not guaranteed. Confirm risk before trading."
   };
 }
