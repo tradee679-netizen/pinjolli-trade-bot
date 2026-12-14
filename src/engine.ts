@@ -170,19 +170,20 @@ export function evaluate(
   const currentMacd = macd(closes);
   const currentAtr = atr(candles);
 
-  if (
-    ema20 === null ||
-    ema50 === null ||
-    baseline === null ||
-    higher20 === null ||
-    higher50 === null ||
-    currentRsi === null ||
-    currentMacd === null ||
-    currentAtr === null ||
-    currentAtr <= 0
-  ) {
-    return wait("Indicators unavailable");
-  }
+const missing = [];
+
+if (ema20 === null) missing.push("EMA20");
+if (ema50 === null) missing.push("EMA50");
+if (baseline === null) missing.push("BASELINE");
+if (higher20 === null) missing.push("HIGHER EMA20");
+if (higher50 === null) missing.push("HIGHER EMA50");
+if (currentRsi === null) missing.push("RSI");
+if (currentMacd === null) missing.push("MACD");
+if (currentAtr === null || currentAtr <= 0) missing.push("ATR");
+
+if (missing.length > 0) {
+  return wait("Missing indicators: " + missing.join(", "));
+}
 
   const recent = candles.slice(-21, -1);
   const recentHigh = Math.max(...recent.map(c => c.h));
