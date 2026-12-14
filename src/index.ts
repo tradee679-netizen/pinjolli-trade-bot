@@ -4,8 +4,7 @@ interface Env {
   TWELVEDATA_KEY: string;
   ASSETS: Fetcher;
 }
-
-const PAIRS = ["EUR/USD", "GBP/USD", "USD/JPY", "EUR/JPY", "GBP/JPY"];
+const PAIRS = ["EUR/USD"];
 
 const TD: Record<string, string> = {
   M1: "1min", M5: "5min", M15: "15min",
