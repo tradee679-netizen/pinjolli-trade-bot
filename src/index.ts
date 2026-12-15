@@ -17,10 +17,11 @@ interface Env {
 const BOT_NAME = "PINJOLLI GOLD";
 const EDITION = "LIMITED EDITION PRO";
 const SYMBOL = "XAUUSD";
+
 const HISTORY_KEY = "signal_history";
 const SIGNAL_KEY = "last_discord_signal";
 const MAX_HISTORY = 50;
-const SIGNAL_MIN_SCORE = 60;
+const SIGNAL_MIN_SCORE = 70;
 
 const INTERVALS: Record<string, string> = {
   M15: "15m",
@@ -30,15 +31,6 @@ const INTERVALS: Record<string, string> = {
   D1: "1d"
 };
 
-const PERIODS: Record<string, number> = {
-  M15: 900,
-  M30: 1800,
-  H1: 3600,
-  H4: 14400,
-  D1: 86400
-};
-
-// Prevent overlapping scheduled executions in the same isolate.
 let discordBusy = false;
 
 function json(data: unknown, status = 200) {
@@ -57,18 +49,12 @@ function timestamp(value: unknown): number {
   }
 
   const parsed = Date.parse(String(value));
-  return Number.isFinite(parsed)
-    ? Math.floor(parsed / 1000)
-    : NaN;
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : NaN;
 }
 
 function price(value: unknown): string {
   const n = Number(value);
   return Number.isFinite(n) ? n.toFixed(2) : "N/A";
-}
-
-function validNumber(value: unknown): boolean {
-  return Number.isFinite(Number(value));
 }
 
 async function biquote(endpoint: string): Promise<any> {
@@ -87,9 +73,7 @@ async function biquote(endpoint: string): Promise<any> {
   const data = await response.json() as any;
 
   if (data.error) {
-    throw new Error(
-      data.message || data.error || "Gold data unavailable"
-    );
+    throw new Error(data.message || data.error || "Gold data unavailable");
   }
 
   return data;
@@ -199,28 +183,19 @@ async function buildSignal(tf: string) {
     getQuote()
   ]);
 
-  const result: any = evaluate(
-    candles,
-    higherCandles,
-    tf
-  );
+  const result: any = evaluate(candles, higherCandles, tf);
 
   return {
     ...result,
-
     pair: "XAU/USD",
     symbol: SYMBOL,
-
     timeframe: tf,
     confirmationTimeframe: higherTf,
-
     currentPrice: quote.price,
     spread: quote.spread,
     quoteTimestamp: quote.timestamp,
     quoteAgeSeconds: quote.quoteAgeSeconds,
-
     signalCandleTime: candles[candles.length - 1].t,
-
     provider: "Biquote",
     fetchedAt: Math.floor(Date.now() / 1000)
   };
@@ -269,67 +244,147 @@ async function getHistory(env: Env): Promise<any[]> {
   }
 }
 
-async function sendDiscord(
-  env: Env,
-  result: any
-): Promise<void> {
-  const signal = String(result.signal).toUpperCase();
-  const isBuy = signal === "BUY";
-
-  const payload = {
-    username: BOT_NAME,
-    embeds: [{
-      title: `${isBuy ? "🟢" : "🔴"} ${signal} XAUUSD | ${result.timeframe}`,
-
-      description:
-        `**${EDITION}**\n` +
-        "New Gold signal detected.\n" +
-        "Manual MT5 execution only. Verify risk before entry.",
-
-      color: isBuy ? 3066993 : 15158332,
-
-      fields: [
-        { name: "Entry", value: price(result.entry), inline: true },
-        { name: "Stop Loss", value: price(result.stopLoss), inline: true },
-        { name: "TP1", value: price(result.takeProfit1), inline: true },
-        { name: "TP2", value: price(result.takeProfit2), inline: true },
-        { name: "TP3", value: price(result.takeProfit3), inline: true },
-
-        { name: "Quality", value: `${result.qualityScore}/100`, inline: true },
-        { name: "Current Price", value: price(result.currentPrice), inline: true },
-        { name: "Spread", value: price(result.spread), inline: true },
-
-        { name: "Trend", value: String(result.trend), inline: true },
-        { name: "RSI", value: price(result.rsi), inline: true },
-        { name: "ATR", value: price(result.atr), inline: true },
-
-        { name: "Confirmation", value: result.confirmationTimeframe, inline: true }
-      ],
-
-      footer: {
-        text: `${BOT_NAME} • ${EDITION} • Manual MT5`
-      },
-
-      timestamp: new Date().toISOString()
-    }]
-  };
-
+async function discordPost(env: Env, payload: unknown): Promise<void> {
   const response = await fetch(env.DISCORD_WEBHOOK_URL, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(10000)
   });
 
   if (!response.ok) {
     const errorBody = await response.text();
-
     throw new Error(
       `Discord HTTP ${response.status}: ${errorBody.slice(0, 300)}`
     );
   }
+}
+
+async function sendEarlyWarning(env: Env, result: any): Promise<void> {
+  const setup = String(result.setup || "").toUpperCase();
+  const isBuy = setup === "POTENTIAL BUY";
+  const isSell = setup === "POTENTIAL SELL";
+
+  if (!isBuy && !isSell) return;
+
+  const payload = {
+    username: BOT_NAME,
+    embeds: [{
+      title: `${isBuy ? "🟡" : "🟠"} EARLY WARNING | ${setup}`,
+      description:
+        `**${EDITION}**\n` +
+        "Potential Gold setup detected.\n\n" +
+        "**⚠️ NOT AN ENTRY SIGNAL.**\n" +
+        "Wait for full confirmation. Do not open a trade from this alert alone.",
+      color: isBuy ? 16763904 : 16744448,
+      fields: [
+        {
+          name: "Symbol",
+          value: "XAU/USD",
+          inline: true
+        },
+        {
+          name: "Timeframe",
+          value: String(result.timeframe || "M15"),
+          inline: true
+        },
+        {
+          name: "Potential Direction",
+          value: setup,
+          inline: true
+        },
+        {
+          name: "Quality Score",
+          value: `${Number(result.qualityScore) || 0}/100`,
+          inline: true
+        },
+        {
+          name: "Current Price",
+          value: price(result.currentPrice),
+          inline: true
+        },
+        {
+          name: "Spread",
+          value: price(result.spread),
+          inline: true
+        },
+        {
+          name: "Trend",
+          value: String(result.trend || "N/A"),
+          inline: true
+        },
+        {
+          name: "RSI",
+          value: price(result.rsi),
+          inline: true
+        },
+        {
+          name: "ATR",
+          value: price(result.atr),
+          inline: true
+        },
+        {
+          name: "Analysis",
+          value: String(
+            result.analysis ||
+            result.reason ||
+            "Potential setup is developing; confirmation is still required."
+          ).slice(0, 1000),
+          inline: false
+        }
+      ],
+      footer: {
+        text: `${BOT_NAME} • EARLY WARNING • Manual MT5`
+      },
+      timestamp: new Date().toISOString()
+    }]
+  };
+
+  await discordPost(env, payload);
+}
+
+async function sendConfirmedSignal(env: Env, result: any): Promise<void> {
+  const signal = String(result.signal).toUpperCase();
+  const isBuy = signal === "BUY";
+
+  const payload = {
+    username: BOT_NAME,
+    embeds: [{
+      title: `${isBuy ? "🟢" : "🔴"} CONFIRMED ${signal} | XAUUSD`,
+      description:
+        `**${EDITION}**\n` +
+        "Confirmed setup passed the bot's configured filters.\n" +
+        "Manual MT5 execution only. Always verify risk before entry.",
+      color: isBuy ? 3066993 : 15158332,
+      fields: [
+        { name: "Timeframe", value: String(result.timeframe), inline: true },
+        { name: "Confirmation", value: String(result.confirmationTimeframe), inline: true },
+        { name: "Quality", value: `${result.qualityScore}/100`, inline: true },
+        { name: "Entry", value: price(result.entry), inline: true },
+        { name: "Stop Loss", value: price(result.stopLoss), inline: true },
+        { name: "TP1", value: price(result.takeProfit1), inline: true },
+        { name: "TP2", value: price(result.takeProfit2), inline: true },
+        { name: "TP3", value: price(result.takeProfit3), inline: true },
+        { name: "Current Price", value: price(result.currentPrice), inline: true },
+        { name: "Spread", value: price(result.spread), inline: true },
+        { name: "Trend", value: String(result.trend || "N/A"), inline: true },
+        { name: "RSI", value: price(result.rsi), inline: true },
+        { name: "ATR", value: price(result.atr), inline: true },
+        {
+          name: "Analysis",
+          value: String(result.analysis || result.reason || "Confirmation filters passed.")
+            .slice(0, 1000),
+          inline: false
+        }
+      ],
+      footer: {
+        text: `${BOT_NAME} • ${EDITION} • Manual MT5`
+      },
+      timestamp: new Date().toISOString()
+    }]
+  };
+
+  await discordPost(env, payload);
 }
 
 async function postNewDiscordSignal(env: Env) {
@@ -351,9 +406,40 @@ async function postNewDiscordSignal(env: Env) {
 
     const result = await buildSignal("M15");
     const signal = String(result.signal).toUpperCase();
+    const setup = String(result.setup || "").toUpperCase();
 
-    console.log("PINJOLLI GOLD checked:", signal);
+    const candleTime = Number(result.signalCandleTime);
 
+    if (!Number.isFinite(candleTime) || candleTime <= 0) {
+      throw new Error("Invalid signal candle timestamp");
+    }
+
+    console.log("PINJOLLI GOLD checked:", signal, setup);
+
+    // EARLY WARNING: send once per candle and direction.
+    const isPotential =
+      setup === "POTENTIAL BUY" || setup === "POTENTIAL SELL";
+
+    if (isPotential) {
+      const earlyKey =
+        `early_sent:M15:${candleTime}:${setup.replaceAll(" ", "_")}`;
+
+      const earlyAlreadySent = await env.SIGNAL_KV.get(earlyKey);
+
+      if (earlyAlreadySent !== "sent") {
+        await sendEarlyWarning(env, result);
+
+        await env.SIGNAL_KV.put(earlyKey, "sent", {
+          expirationTtl: 2592000
+        });
+
+        console.log("PINJOLLI early warning delivered:", setup);
+      } else {
+        console.log("Early warning already sent for this candle");
+      }
+    }
+
+    // CONFIRMED SIGNAL: only BUY/SELL passing all validations.
     if (signal !== "BUY" && signal !== "SELL") {
       console.log("No confirmed trade");
       return;
@@ -364,22 +450,15 @@ async function postNewDiscordSignal(env: Env) {
       return;
     }
 
-    const candleTime = Number(result.signalCandleTime);
-
-    if (!Number.isFinite(candleTime) || candleTime <= 0) {
-      throw new Error("Invalid signal candle timestamp");
-    }
-
     const candleKey = `discord_sent:M15:${candleTime}`;
-
     const alreadySent = await env.SIGNAL_KV.get(candleKey);
 
     if (alreadySent === "sent") {
-      console.log("Signal already sent for this candle");
+      console.log("Confirmed signal already sent for this candle");
       return;
     }
 
-    await sendDiscord(env, result);
+    await sendConfirmedSignal(env, result);
 
     const history = await getHistory(env);
 
@@ -388,20 +467,15 @@ async function postNewDiscordSignal(env: Env) {
       symbol: SYMBOL,
       timeframe: "M15",
       confirmationTimeframe: "H1",
-
       entry: Number(result.entry),
       stopLoss: Number(result.stopLoss),
-
       takeProfit1: Number(result.takeProfit1),
       takeProfit2: Number(result.takeProfit2),
       takeProfit3: Number(result.takeProfit3),
-
       qualityScore: Number(result.qualityScore),
       trend: result.trend,
-
       rsi: result.rsi,
       atr: result.atr,
-
       candleTime,
       sentAt: Math.floor(Date.now() / 1000)
     };
@@ -419,16 +493,14 @@ async function postNewDiscordSignal(env: Env) {
       env.SIGNAL_KV.put(candleKey, "sent", {
         expirationTtl: 2592000
       }),
-
       env.SIGNAL_KV.put(SIGNAL_KEY, signature),
-
       env.SIGNAL_KV.put(
         HISTORY_KEY,
         JSON.stringify(history.slice(0, MAX_HISTORY))
       )
     ]);
 
-    console.log("PINJOLLI PRO signal delivered:", signal);
+    console.log("PINJOLLI confirmed signal delivered:", signal);
 
   } finally {
     discordBusy = false;
@@ -496,12 +568,14 @@ export default {
           return json({ error: "KV unavailable" }, 503);
         }
 
+        const history = await getHistory(env);
+
         return json({
           bot: BOT_NAME,
           edition: EDITION,
           symbol: SYMBOL,
-          total: (await getHistory(env)).length,
-          signals: await getHistory(env)
+          total: history.length,
+          signals: history
         });
       }
 
