@@ -29,9 +29,10 @@ function emaSeries(values: number[], period: number): (number | null)[] {
   const out: (number | null)[] = Array(values.length).fill(null);
   if (values.length < period) return out;
 
-  let current = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
-  out[period - 1] = current;
+  let current =
+    values.slice(0, period).reduce((a, b) => a + b, 0) / period;
 
+  out[period - 1] = current;
   const multiplier = 2 / (period + 1);
 
   for (let i = period; i < values.length; i++) {
@@ -43,8 +44,8 @@ function emaSeries(values: number[], period: number): (number | null)[] {
 }
 
 function ema(values: number[], period: number): number | null {
-  const values2 = emaSeries(values, period);
-  return values2[values2.length - 1] ?? null;
+  const result = emaSeries(values, period);
+  return result[result.length - 1] ?? null;
 }
 
 function rsi(values: number[], period = 14): number | null {
@@ -164,14 +165,17 @@ function adx(candles: C[], period = 14): number | null {
     const mdi = 100 * smoothedMinus / smoothedTR;
     const denominator = pdi + mdi;
 
-    dx.push(denominator === 0
-      ? 0
-      : 100 * Math.abs(pdi - mdi) / denominator);
+    dx.push(
+      denominator === 0
+        ? 0
+        : 100 * Math.abs(pdi - mdi) / denominator
+    );
   }
 
   if (dx.length < period) return null;
 
-  let value = dx.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  let value =
+    dx.slice(0, period).reduce((a, b) => a + b, 0) / period;
 
   for (let i = period; i < dx.length; i++) {
     value = (value * (period - 1) + dx[i]) / period;
@@ -180,8 +184,8 @@ function adx(candles: C[], period = 14): number | null {
   return value;
 }
 
-function validate(candles: C[]): boolean {
-  if (!Array.isArray(candles) || candles.length < 220) return false;
+function validate(candles: C[], minimum: number): boolean {
+  if (!Array.isArray(candles) || candles.length < minimum) return false;
 
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
@@ -207,7 +211,11 @@ function validate(candles: C[]): boolean {
   return true;
 }
 
-function wait(reason: string, score = 0, extra: Record<string, unknown> = {}) {
+function wait(
+  reason: string,
+  score = 0,
+  extra: Record<string, unknown> = {}
+) {
   return {
     signal: "WAIT" as Signal,
     reason,
@@ -226,8 +234,13 @@ export function evaluate(
     return wait("Invalid timeframe");
   }
 
-  if (!validate(candles) || !validate(higherCandles)) {
-    return wait("Insufficient market history: 220 candles required");
+  // Real data only: 60 main candles and 50 higher-timeframe candles.
+  if (!validate(candles, 60)) {
+    return wait("Insufficient main timeframe history: 60 valid candles required");
+  }
+
+  if (!validate(higherCandles, 50)) {
+    return wait("Insufficient higher timeframe history: 50 valid candles required");
   }
 
   const last = candles[candles.length - 1];
@@ -247,6 +260,8 @@ export function evaluate(
 
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
+
+  // EMA200 is optional when the provider has insufficient history.
   const ema200 = ema(closes, 200);
 
   const higher20 = ema(higherCloses, 20);
@@ -260,7 +275,6 @@ export function evaluate(
   if (
     ema20 === null ||
     ema50 === null ||
-    ema200 === null ||
     higher20 === null ||
     higher50 === null ||
     currentRsi === null ||
@@ -275,20 +289,18 @@ export function evaluate(
   const previousEma20 = ema20Series[ema20Series.length - 4];
   const previousEma50 = ema50Series[ema50Series.length - 4];
 
-  if (previousEma20 === null || previousEma50 === null) {
+  if (previousEma20 == null || previousEma50 == null) {
     return wait("Trend history is not ready");
   }
 
-  // Market trend
-  const bullishTrend =
-    ema20 > ema50 &&
-    ema50 > ema200 &&
-    last.c > ema20;
+  // EMA200 trend when available; EMA20/EMA50 fallback with score penalty.
+  const bullishTrend = ema200 !== null
+    ? ema20 > ema50 && ema50 > ema200 && last.c > ema20
+    : ema20 > ema50 && last.c > ema20;
 
-  const bearishTrend =
-    ema20 < ema50 &&
-    ema50 < ema200 &&
-    last.c < ema20;
+  const bearishTrend = ema200 !== null
+    ? ema20 < ema50 && ema50 < ema200 && last.c < ema20
+    : ema20 < ema50 && last.c < ema20;
 
   const bullishHigher = higher20 > higher50;
   const bearishHigher = higher20 < higher50;
@@ -296,7 +308,6 @@ export function evaluate(
   const bullishSlope = ema20 > previousEma20 && ema50 > previousEma50;
   const bearishSlope = ema20 < previousEma20 && ema50 < previousEma50;
 
-  // Recent market structure, excluding the current candle
   const structure = candles.slice(-21, -1);
 
   const recentHigh = Math.max(...structure.map(c => c.h));
@@ -305,7 +316,6 @@ export function evaluate(
   const bullishBreak = last.c > recentHigh;
   const bearishBreak = last.c < recentLow;
 
-  // Liquidity sweep and rejection
   const sweepWindow = candles.slice(-12, -1);
 
   const liquidityHigh = Math.max(...sweepWindow.map(c => c.h));
@@ -333,7 +343,6 @@ export function evaluate(
     upperWick / range >= 0.45 &&
     last.c < last.o;
 
-  // Momentum
   const bullishMomentum =
     currentRsi >= 50 &&
     currentRsi <= 68 &&
@@ -346,7 +355,6 @@ export function evaluate(
     currentMacd.histogram < 0 &&
     currentMacd.histogram <= currentMacd.previousHistogram;
 
-  // Pullback near EMA20
   const bullishPullback =
     last.l <= ema20 + currentAtr * 0.25 &&
     last.c > ema20 &&
@@ -357,11 +365,9 @@ export function evaluate(
     last.c < ema20 &&
     last.c < last.o;
 
-  // Avoid chasing an extended move
   const distanceFromEma = Math.abs(last.c - ema20) / currentAtr;
   const overextended = distanceFromEma > 1.8;
 
-  // Volatility and candle quality
   const normalVolatility =
     range >= currentAtr * 0.25 &&
     range <= currentAtr * 2.2;
@@ -376,7 +382,6 @@ export function evaluate(
     last.c < previous.c &&
     normalVolatility;
 
-  // Directional scoring
   let buyScore = 0;
   let sellScore = 0;
 
@@ -417,6 +422,12 @@ export function evaluate(
     sellScore -= 8;
   }
 
+  // Missing EMA200 reduces confidence instead of inventing a value.
+  if (ema200 === null) {
+    buyScore -= 8;
+    sellScore -= 8;
+  }
+
   buyScore = Math.max(0, Math.min(100, buyScore));
   sellScore = Math.max(0, Math.min(100, sellScore));
 
@@ -434,6 +445,7 @@ export function evaluate(
     buyScore,
     sellScore,
     adx: Number(currentAdx.toFixed(2)),
+    ema200Available: ema200 !== null,
     marketStructure: bullishBreak
       ? "BULLISH BREAK"
       : bearishBreak
@@ -448,7 +460,7 @@ export function evaluate(
     earlySetup
   };
 
-  // Early warning is informational, not an executable trade
+  // Early warnings are informational, never executable trades.
   if (selectedScore >= 45 && difference >= 12 && earlySetup) {
     if (selectedScore < 70 || difference < 20) {
       return wait(
@@ -466,16 +478,22 @@ export function evaluate(
   }
 
   if (overextended) {
-    return wait("Price is extended from EMA20. Avoid chasing the move.", selectedScore, {
-      setup: earlySetup ? earlyDirection : "NO SETUP",
-      analysis
-    });
+    return wait(
+      "Price is extended from EMA20. Avoid chasing the move.",
+      selectedScore,
+      {
+        setup: earlySetup ? earlyDirection : "NO SETUP",
+        analysis
+      }
+    );
   }
 
   if (currentAdx < 12) {
-    return wait("Weak market direction. Waiting for stronger trend conditions.", selectedScore, {
-      analysis
-    });
+    return wait(
+      "Weak market direction. Waiting for stronger trend conditions.",
+      selectedScore,
+      { analysis }
+    );
   }
 
   if (selectedScore < 70 || difference < 20) {
@@ -488,22 +506,28 @@ export function evaluate(
 
   const direction = bullish ? 1 : -1;
 
-  // Require higher timeframe alignment for executable signals
   if (bullish && !bullishHigher) {
-    return wait("BUY setup detected, but higher timeframe is not aligned.", selectedScore, {
-      setup: "POTENTIAL BUY",
-      analysis
-    });
+    return wait(
+      "BUY setup detected, but higher timeframe is not aligned.",
+      selectedScore,
+      {
+        setup: "POTENTIAL BUY",
+        analysis
+      }
+    );
   }
 
   if (!bullish && !bearishHigher) {
-    return wait("SELL setup detected, but higher timeframe is not aligned.", selectedScore, {
-      setup: "POTENTIAL SELL",
-      analysis
-    });
+    return wait(
+      "SELL setup detected, but higher timeframe is not aligned.",
+      selectedScore,
+      {
+        setup: "POTENTIAL SELL",
+        analysis
+      }
+    );
   }
 
-  // Structure-based stop with ATR protection
   const stopWindow = candles.slice(-8);
   const swingLow = Math.min(...stopWindow.map(c => c.l));
   const swingHigh = Math.max(...stopWindow.map(c => c.h));
@@ -514,13 +538,14 @@ export function evaluate(
     ? Math.min(swingLow - currentAtr * 0.15, entry - currentAtr * 1.1)
     : Math.max(swingHigh + currentAtr * 0.15, entry + currentAtr * 1.1);
 
-  let risk = Math.abs(entry - stopLoss);
+  const risk = Math.abs(entry - stopLoss);
 
-  // Reject abnormally wide or narrow stop distances
   if (risk < currentAtr * 0.8 || risk > currentAtr * 2.5) {
-    return wait("Risk distance is unsuitable. Waiting for a better entry.", selectedScore, {
-      analysis
-    });
+    return wait(
+      "Risk distance is unsuitable. Waiting for a better entry.",
+      selectedScore,
+      { analysis }
+    );
   }
 
   const takeProfit1 = entry + direction * risk;
@@ -559,7 +584,7 @@ export function evaluate(
     indicators: {
       EMA20: Number(ema20.toFixed(2)),
       EMA50: Number(ema50.toFixed(2)),
-      EMA200: Number(ema200.toFixed(2)),
+      EMA200: ema200 === null ? null : Number(ema200.toFixed(2)),
       HigherEMA20: Number(higher20.toFixed(2)),
       HigherEMA50: Number(higher50.toFixed(2)),
       ADX: Number(currentAdx.toFixed(2)),
