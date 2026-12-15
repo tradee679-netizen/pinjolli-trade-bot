@@ -54,12 +54,18 @@ async function fetchJSON(url: string): Promise<any> {
 }
 
 function findArray(data: any, depth = 0): any[] | null {
-  if (depth > 5 || data == null) return null;
+  if (depth > 6 || data == null) return null;
   if (Array.isArray(data)) return data;
 
   if (typeof data === "object") {
     for (const key of [
-      "candles", "ohlc", "data", "results", "prices", "history"
+      "bars",
+      "candles",
+      "ohlc",
+      "data",
+      "results",
+      "prices",
+      "history"
     ]) {
       if (data[key] !== undefined) {
         const result = findArray(data[key], depth + 1);
@@ -73,20 +79,65 @@ function findArray(data: any, depth = 0): any[] | null {
 
 function numberValue(...values: any[]): number | null {
   for (const value of values) {
+    if (value === null || value === undefined || value === "") {
+      continue;
+    }
+
     const n = Number(value);
-    if (value !== null && value !== undefined && value !== "" &&
-        Number.isFinite(n)) return n;
+
+    if (Number.isFinite(n)) return n;
   }
+
   return null;
+}
+
+function parseTimestamp(value: any): number | null {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  if (typeof value === "string" && !/^\d+(\.\d+)?$/.test(value)) {
+    const parsed = Date.parse(value);
+
+    if (Number.isFinite(parsed)) {
+      return Math.floor(parsed / 1000);
+    }
+  }
+
+  let timestamp = Number(value);
+
+  if (!Number.isFinite(timestamp) || timestamp <= 0) {
+    return null;
+  }
+
+  if (timestamp > 100000000000) {
+    timestamp = Math.floor(timestamp / 1000);
+  }
+
+  return Math.floor(timestamp);
 }
 
 function normalizeCandles(data: any): C[] {
   const rows = findArray(data);
-  if (!rows) throw new Error("Biquote returned no candle array.");
+
+  if (!rows) {
+    throw new Error("Biquote returned no candle array. Expected bars[].");
+  }
 
   const output: C[] = [];
 
   for (const row of rows) {
+    if (!row) continue;
+
+    // Ignore the currently forming candle.
+    if (
+      row.isOpen === true ||
+      row.isOpen === "true" ||
+      row.is_open === true
+    ) {
+      continue;
+    }
+
     let t: number | null = null;
     let o: number | null = null;
     let h: number | null = null;
@@ -94,46 +145,78 @@ function normalizeCandles(data: any): C[] {
     let c: number | null = null;
 
     if (Array.isArray(row)) {
-      // Common OHLC order: [time, open, high, low, close]
-      [t, o, h, l, c] = [
-        numberValue(row[0]),
-        numberValue(row[1]),
-        numberValue(row[2]),
-        numberValue(row[3]),
-        numberValue(row[4])
-      ];
-    } else if (row && typeof row === "object") {
-      t = numberValue(row.t, row.time, row.timestamp, row.date, row.ts);
-      o = numberValue(row.o, row.open, row.Open);
-      h = numberValue(row.h, row.high, row.High);
-      l = numberValue(row.l, row.low, row.Low);
-      c = numberValue(row.c, row.close, row.Close, row.price);
+      t = parseTimestamp(row[0]);
+      o = numberValue(row[1]);
+      h = numberValue(row[2]);
+      l = numberValue(row[3]);
+      c = numberValue(row[4]);
+    } else if (typeof row === "object") {
+      t = parseTimestamp(
+        row.openTime ??
+        row.t ??
+        row.time ??
+        row.timestamp ??
+        row.date ??
+        row.ts
+      );
+
+      o = numberValue(row.open, row.o, row.Open);
+      h = numberValue(row.high, row.h, row.High);
+      l = numberValue(row.low, row.l, row.Low);
+      c = numberValue(row.close, row.c, row.Close, row.price);
     }
 
-    if (t === null || o === null || h === null || l === null || c === null) {
+    if (
+      t === null ||
+      o === null ||
+      h === null ||
+      l === null ||
+      c === null
+    ) {
       continue;
     }
 
-    // Normalize Unix milliseconds to seconds.
-    if (t > 100000000000) t = Math.floor(t / 1000);
+    if (
+      o <= 0 ||
+      h <= 0 ||
+      l <= 0 ||
+      c <= 0 ||
+      h < l ||
+      h < Math.max(o, c) ||
+      l > Math.min(o, c)
+    ) {
+      continue;
+    }
 
     output.push({ t, o, h, l, c });
   }
 
+  // Biquote returns newest candles first.
   output.sort((a, b) => a.t - b.t);
 
-  return output.filter(
-    (candle, index) =>
-      index === 0 || candle.t !== output[index - 1].t
-  );
+  // Remove duplicate timestamps.
+  const unique = new Map<number, C>();
+
+  for (const candle of output) {
+    unique.set(candle.t, candle);
+  }
+
+  return Array.from(unique.values()).sort((a, b) => a.t - b.t);
 }
 
-function findNumber(data: any, keys: string[], depth = 0): number | null {
-  if (depth > 4 || data == null || typeof data !== "object") return null;
+function findNumber(
+  data: any,
+  keys: string[],
+  depth = 0
+): number | null {
+  if (depth > 5 || data == null || typeof data !== "object") {
+    return null;
+  }
 
   for (const key of keys) {
     if (data[key] !== undefined) {
       const result = numberValue(data[key]);
+
       if (result !== null) return result;
     }
   }
@@ -141,6 +224,37 @@ function findNumber(data: any, keys: string[], depth = 0): number | null {
   for (const key of ["data", "quote", "result", "ticker"]) {
     if (data[key] && typeof data[key] === "object") {
       const result = findNumber(data[key], keys, depth + 1);
+
+      if (result !== null) return result;
+    }
+  }
+
+  return null;
+}
+
+function findTimestamp(data: any, depth = 0): number | null {
+  if (depth > 5 || data == null || typeof data !== "object") {
+    return null;
+  }
+
+  for (const key of [
+    "timestamp",
+    "time",
+    "ts",
+    "updatedAt",
+    "openTime"
+  ]) {
+    if (data[key] !== undefined) {
+      const result = parseTimestamp(data[key]);
+
+      if (result !== null) return result;
+    }
+  }
+
+  for (const key of ["data", "quote", "result", "ticker"]) {
+    if (data[key] && typeof data[key] === "object") {
+      const result = findTimestamp(data[key], depth + 1);
+
       if (result !== null) return result;
     }
   }
@@ -155,7 +269,12 @@ async function getQuote(): Promise<Quote> {
   const ask = findNumber(data, ["ask", "Ask", "bestAsk"]);
 
   const directPrice = findNumber(data, [
-    "price", "last", "lastPrice", "close", "mid", "value"
+    "price",
+    "last",
+    "lastPrice",
+    "close",
+    "mid",
+    "value"
   ]);
 
   const price =
@@ -166,15 +285,13 @@ async function getQuote(): Promise<Quote> {
     throw new Error("Could not read XAUUSD price from Biquote.");
   }
 
-  const rawTime = findNumber(data, [
-    "timestamp", "time", "ts", "updatedAt"
-  ]);
-
-  let timestamp = rawTime ?? Math.floor(Date.now() / 1000);
-  if (timestamp > 100000000000) timestamp = Math.floor(timestamp / 1000);
+  const timestamp =
+    findTimestamp(data) ?? Math.floor(Date.now() / 1000);
 
   const spread =
-    bid !== null && ask !== null ? Math.abs(ask - bid) : null;
+    bid !== null && ask !== null
+      ? Math.abs(ask - bid)
+      : null;
 
   return { price, bid, ask, spread, timestamp };
 }
@@ -194,7 +311,7 @@ async function getCandles(timeframe: string): Promise<C[]> {
 
   if (candles.length < 60) {
     throw new Error(
-      `${timeframe}: insufficient candle history (${candles.length}).`
+      `${timeframe}: insufficient CLOSED candles (${candles.length}).`
     );
   }
 
@@ -214,8 +331,10 @@ async function getEvaluation(timeframe: string) {
 
   const now = Math.floor(Date.now() / 1000);
   const quoteAgeSeconds = Math.max(0, now - quote.timestamp);
+
   const spreadAllowed =
-    quote.spread === null || quote.spread <= SPREAD_LIMIT;
+    quote.spread === null ||
+    quote.spread <= SPREAD_LIMIT;
 
   const entryAllowed =
     result.signal !== "WAIT" &&
@@ -233,12 +352,16 @@ async function getEvaluation(timeframe: string) {
     spreadLimit: SPREAD_LIMIT,
     spreadAllowed,
     entryDeviation:
-      result.entry === null ? null : Math.abs(quote.price - result.entry),
+      result.entry === null
+        ? null
+        : Math.abs(quote.price - result.entry),
     entryAllowed,
     executionAllowed: entryAllowed,
     quoteTimestamp: quote.timestamp,
     quoteAgeSeconds,
     signalCandleTime: candles[candles.length - 1].t,
+    closedCandleCount: candles.length,
+    higherCandleCount: higherCandles.length,
     provider: "Biquote",
     fetchedAt: now
   };
@@ -277,7 +400,11 @@ async function sendOnce(
 
   if (previous) {
     const saved = Number(previous);
-    if (Number.isFinite(saved) && now - saved < cooldownSeconds) {
+
+    if (
+      Number.isFinite(saved) &&
+      now - saved < cooldownSeconds
+    ) {
       return false;
     }
   }
@@ -301,9 +428,13 @@ function signalMessage(
   confirmed: boolean
 ): string {
   const direction =
-    result.signal === "BUY" ? "BUY" :
-    result.signal === "SELL" ? "SELL" :
-    result.setup.includes("BUY") ? "BUY" : "SELL";
+    result.signal === "BUY"
+      ? "BUY"
+      : result.signal === "SELL"
+        ? "SELL"
+        : String(result.setup || "").includes("BUY")
+          ? "BUY"
+          : "SELL";
 
   const emoji = direction === "BUY" ? "🟢" : "🔴";
 
@@ -342,7 +473,10 @@ function signalMessage(
     );
   }
 
-  lines.push("", "⚠️ Manual signal only. Verify spread and risk in MT5.");
+  lines.push(
+    "",
+    "⚠️ Manual signal only. Verify spread and risk in MT5."
+  );
 
   return lines.join("\n");
 }
@@ -371,14 +505,18 @@ async function runQuantumCycle(env: Env): Promise<any> {
     errors.push(`M15: ${String(m15.reason)}`);
   }
 
-  // M1 early warning: never presented as a confirmed trade.
+  // M1 early warning is not a confirmed entry.
   if (
     m1Result &&
     m1Result.earlyWarning &&
-    (m1Result.setup === "POTENTIAL BUY" ||
-     m1Result.setup === "POTENTIAL SELL")
+    (
+      m1Result.setup === "POTENTIAL BUY" ||
+      m1Result.setup === "POTENTIAL SELL"
+    )
   ) {
-    const direction = m1Result.setup.includes("BUY") ? "BUY" : "SELL";
+    const direction =
+      m1Result.setup.includes("BUY") ? "BUY" : "SELL";
+
     const key = `early:${direction}:${m1Result.timeframe}`;
 
     try {
@@ -395,10 +533,13 @@ async function runQuantumCycle(env: Env): Promise<any> {
     }
   }
 
-  // M15 confirmed signals only.
+  // Only confirmed M15 signals can be sent as trade signals.
   if (
     m15Result &&
-    (m15Result.signal === "BUY" || m15Result.signal === "SELL") &&
+    (
+      m15Result.signal === "BUY" ||
+      m15Result.signal === "SELL"
+    ) &&
     m15Result.entryAllowed
   ) {
     const direction = m15Result.signal;
@@ -432,7 +573,7 @@ async function runQuantumCycle(env: Env): Promise<any> {
   };
 
   await env.SIGNAL_KV.put(
-    `last-cycle`,
+    "last-cycle",
     JSON.stringify(result),
     { expirationTtl: 60 * 60 * 24 * 7 }
   );
@@ -443,7 +584,12 @@ async function runQuantumCycle(env: Env): Promise<any> {
 async function getHistory(env: Env): Promise<any> {
   const value = await env.SIGNAL_KV.get("last-cycle");
 
-  if (!value) return { history: [], message: "No cycle stored yet." };
+  if (!value) {
+    return {
+      history: [],
+      message: "No cycle stored yet."
+    };
+  }
 
   try {
     return { latest: JSON.parse(value) };
@@ -476,29 +622,38 @@ export default {
 
       if (path === "/api/quote") {
         const quote = await getQuote();
+
         return json({
           symbol: SYMBOL,
           pair: "XAU/USD",
           ...quote,
           spreadAllowed:
-            quote.spread === null || quote.spread <= SPREAD_LIMIT
+            quote.spread === null ||
+            quote.spread <= SPREAD_LIMIT
         });
       }
 
       if (path === "/api/candles") {
-        const timeframe = (url.searchParams.get("tf") || "M15").toUpperCase();
+        const timeframe = (
+          url.searchParams.get("tf") || "M15"
+        ).toUpperCase();
+
         const candles = await getCandles(timeframe);
 
         return json({
           symbol: SYMBOL,
           timeframe,
           count: candles.length,
+          firstCandle: candles[0],
+          lastCandle: candles[candles.length - 1],
           candles
         });
       }
 
       if (path === "/api/signal") {
-        const timeframe = (url.searchParams.get("tf") || "M15").toUpperCase();
+        const timeframe = (
+          url.searchParams.get("tf") || "M15"
+        ).toUpperCase();
 
         if (!TIMEFRAMES[timeframe]) {
           return json({
@@ -524,6 +679,7 @@ export default {
         routes: [
           "/api/health",
           "/api/quote",
+          "/api/candles?tf=M1",
           "/api/candles?tf=M15",
           "/api/signal?tf=M1",
           "/api/signal?tf=M15",
@@ -531,11 +687,15 @@ export default {
           "/api/run"
         ]
       }, 404);
+
     } catch (error) {
       return json({
         status: "error",
         bot: BOT_NAME,
-        message: error instanceof Error ? error.message : String(error),
+        message:
+          error instanceof Error
+            ? error.message
+            : String(error),
         time: new Date().toISOString()
       }, 500);
     }
