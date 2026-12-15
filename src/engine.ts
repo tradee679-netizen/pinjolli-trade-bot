@@ -7,27 +7,10 @@ export interface C {
   c: number;
 }
 
-export const HTF: Record<string, string> = {
-  M1: "M15",
-  M5: "M15",
-  M15: "H1",
-  M30: "H1",
-  H1: "H4",
-  H4: "D1",
-  D1: "D1"
-};
+export type Signal = "BUY" | "SELL" | "WAIT";
+export type Timeframe = "M1" | "M5" | "M15" | "M30" | "H1" | "H4" | "D1";
 
-type Signal = "BUY" | "SELL" | "WAIT";
-
-interface TrendData {
-  ema20: number;
-  ema50: number;
-  ema200: number | null;
-  bullish: boolean;
-  bearish: boolean;
-}
-
-interface Evaluation {
+export interface Evaluation {
   signal: Signal;
   setup: string;
   reason: string;
@@ -50,39 +33,58 @@ interface Evaluation {
   htfTrend: string;
   overextended: boolean;
   earlyWarning: boolean;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  takeProfit3: number | null;
+  timeframe: string;
+  confirmationTimeframe: string;
+  currentPrice: number;
 }
 
-const clamp = (v: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, v));
+export const HTF: Record<string, string> = {
+  M1: "M15",
+  M5: "M15",
+  M15: "H1",
+  M30: "H1",
+  H1: "H4",
+  H4: "D1",
+  D1: "D1"
+};
 
-const avg = (values: number[]) =>
-  values.length
-    ? values.reduce((a, b) => a + b, 0) / values.length
-    : 0;
+const clamp = (n: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, n));
 
-function validCandles(candles: C[]): boolean {
-  return candles.every(c =>
-    Number.isFinite(c.t) &&
-    Number.isFinite(c.o) &&
-    Number.isFinite(c.h) &&
-    Number.isFinite(c.l) &&
-    Number.isFinite(c.c) &&
-    c.h >= c.l &&
-    c.h >= Math.max(c.o, c.c) &&
-    c.l <= Math.min(c.o, c.c)
-  );
+const round = (n: number, digits = 2) =>
+  Number(n.toFixed(digits));
+
+function validCandles(input: C[]): C[] {
+  if (!Array.isArray(input)) return [];
+
+  return input
+    .filter(x =>
+      x &&
+      Number.isFinite(x.t) &&
+      Number.isFinite(x.o) &&
+      Number.isFinite(x.h) &&
+      Number.isFinite(x.l) &&
+      Number.isFinite(x.c) &&
+      x.h >= x.l &&
+      x.h >= Math.max(x.o, x.c) &&
+      x.l <= Math.min(x.o, x.c)
+    )
+    .sort((a, b) => a.t - b.t)
+    .filter((x, i, arr) => i === 0 || x.t !== arr[i - 1].t);
 }
 
 function ema(values: number[], period: number): number {
-  if (!values.length) return 0;
+  if (values.length < period) return 0;
 
-  if (values.length < period) return avg(values);
+  const multiplier = 2 / (period + 1);
+  let result = values[0];
 
-  const k = 2 / (period + 1);
-  let result = avg(values.slice(0, period));
-
-  for (let i = period; i < values.length; i++) {
-    result = values[i] * k + result * (1 - k);
+  for (let i = 1; i < values.length; i++) {
+    result = values[i] * multiplier + result * (1 - multiplier);
   }
 
   return result;
@@ -94,47 +96,55 @@ function rsi(values: number[], period = 14): number {
   let gains = 0;
   let losses = 0;
 
-  for (let i = values.length - period; i < values.length; i++) {
+  for (let i = 1; i <= period; i++) {
     const change = values[i] - values[i - 1];
-
     if (change > 0) gains += change;
     else losses -= change;
   }
 
-  if (losses === 0) return gains === 0 ? 50 : 100;
-  if (gains === 0) return 0;
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
 
-  const rs = gains / losses;
-  return 100 - 100 / (1 + rs);
+  for (let i = period + 1; i < values.length; i++) {
+    const change = values[i] - values[i - 1];
+    avgGain = (avgGain * (period - 1) + Math.max(change, 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + Math.max(-change, 0)) / period;
+  }
+
+  if (avgLoss === 0) return 100;
+
+  return 100 - 100 / (1 + avgGain / avgLoss);
 }
 
 function atr(candles: C[], period = 14): number {
-  if (candles.length < 2) return 0;
+  if (candles.length < period + 1) return 0;
 
-  const ranges: number[] = [];
+  const trs: number[] = [];
 
   for (let i = 1; i < candles.length; i++) {
     const current = candles[i];
     const previous = candles[i - 1];
 
-    ranges.push(
-      Math.max(
-        current.h - current.l,
-        Math.abs(current.h - previous.c),
-        Math.abs(current.l - previous.c)
-      )
-    );
+    trs.push(Math.max(
+      current.h - current.l,
+      Math.abs(current.h - previous.c),
+      Math.abs(current.l - previous.c)
+    ));
   }
 
-  return avg(ranges.slice(-period));
+  let value = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+
+  for (let i = period; i < trs.length; i++) {
+    value = (value * (period - 1) + trs[i]) / period;
+  }
+
+  return value;
 }
 
 function adx(candles: C[], period = 14): number {
-  if (candles.length < period + 2) return 0;
+  if (candles.length < period * 2 + 1) return 0;
 
-  const plus: number[] = [];
-  const minus: number[] = [];
-  const tr: number[] = [];
+  const dxValues: number[] = [];
 
   for (let i = 1; i < candles.length; i++) {
     const current = candles[i];
@@ -143,347 +153,364 @@ function adx(candles: C[], period = 14): number {
     const up = current.h - previous.h;
     const down = previous.l - current.l;
 
-    plus.push(up > down && up > 0 ? up : 0);
-    minus.push(down > up && down > 0 ? down : 0);
+    const plusDM = up > down && up > 0 ? up : 0;
+    const minusDM = down > up && down > 0 ? down : 0;
 
-    tr.push(
-      Math.max(
-        current.h - current.l,
-        Math.abs(current.h - previous.c),
-        Math.abs(current.l - previous.c)
-      )
+    const tr = Math.max(
+      current.h - current.l,
+      Math.abs(current.h - previous.c),
+      Math.abs(current.l - previous.c)
+    );
+
+    if (tr <= 0) continue;
+
+    const plusDI = 100 * plusDM / tr;
+    const minusDI = 100 * minusDM / tr;
+    const denominator = plusDI + minusDI;
+
+    dxValues.push(
+      denominator === 0
+        ? 0
+        : 100 * Math.abs(plusDI - minusDI) / denominator
     );
   }
 
-  const dx: number[] = [];
+  if (dxValues.length < period) return 0;
 
-  for (let i = period; i < tr.length; i++) {
-    const p = avg(plus.slice(i - period, i));
-    const m = avg(minus.slice(i - period, i));
-    const range = avg(tr.slice(i - period, i));
+  let result =
+    dxValues.slice(0, period).reduce((a, b) => a + b, 0) / period;
 
-    if (range <= 0) continue;
-
-    const pdi = (p / range) * 100;
-    const mdi = (m / range) * 100;
-    const total = pdi + mdi;
-
-    dx.push(
-      total === 0 ? 0 : Math.abs(pdi - mdi) / total * 100
-    );
+  for (let i = period; i < dxValues.length; i++) {
+    result = (result * (period - 1) + dxValues[i]) / period;
   }
 
-  return clamp(avg(dx.slice(-period)), 0, 100);
+  return result;
 }
 
-function trendData(candles: C[]): TrendData {
-  const closes = candles.map(c => c.c);
+function getTrend(candles: C[]): string {
+  if (candles.length < 30) return "NEUTRAL";
+
+  const closes = candles.map(x => x.c);
+  const fast = ema(closes.slice(-60), 9);
+  const slow = ema(closes.slice(-100), 21);
   const last = closes[closes.length - 1];
 
-  const ema20 = ema(closes, 20);
-  const ema50 = ema(closes, 50);
-  const ema200 = closes.length >= 200
-    ? ema(closes, 200)
-    : null;
+  if (fast > slow && last > fast) return "BULLISH";
+  if (fast < slow && last < fast) return "BEARISH";
+
+  return "NEUTRAL";
+}
+
+function getStructure(candles: C[]): string {
+  if (candles.length < 25) return "RANGE / NO BREAK";
+
+  const recent = candles.slice(-4);
+  const previous = candles.slice(-20, -4);
+
+  if (!previous.length) return "RANGE / NO BREAK";
+
+  const previousHigh = Math.max(...previous.map(x => x.h));
+  const previousLow = Math.min(...previous.map(x => x.l));
+
+  const last = recent[recent.length - 1];
+
+  if (last.c > previousHigh) return "BULLISH BREAKOUT";
+  if (last.c < previousLow) return "BEARISH BREAKOUT";
+
+  const highs = recent.map(x => x.h);
+  const lows = recent.map(x => x.l);
+
+  if (
+    highs[highs.length - 1] > highs[0] &&
+    lows[lows.length - 1] > lows[0]
+  ) return "BULLISH TREND";
+
+  if (
+    highs[highs.length - 1] < highs[0] &&
+    lows[lows.length - 1] < lows[0]
+  ) return "BEARISH TREND";
+
+  return "RANGE / NO BREAK";
+}
+
+function getCandleMomentum(candles: C[]) {
+  const last = candles[candles.length - 1];
+  const previous = candles[candles.length - 2];
+
+  const body = Math.abs(last.c - last.o);
+  const range = Math.max(last.h - last.l, 0.000001);
+  const bodyRatio = body / range;
+
+  const bullish = last.c > last.o;
+  const bearish = last.c < last.o;
+
+  const bullishEngulf =
+    bullish &&
+    previous.c < previous.o &&
+    last.c > previous.o &&
+    last.o < previous.c;
+
+  const bearishEngulf =
+    bearish &&
+    previous.c > previous.o &&
+    last.c < previous.o &&
+    last.o > previous.c;
+
+  const upperWick = last.h - Math.max(last.o, last.c);
+  const lowerWick = Math.min(last.o, last.c) - last.l;
 
   return {
-    ema20,
-    ema50,
-    ema200,
-    bullish: ema20 > ema50 && last > ema20,
-    bearish: ema20 < ema50 && last < ema20
+    bullish,
+    bearish,
+    bodyRatio,
+    bullishEngulf,
+    bearishEngulf,
+    bullishRejection: lowerWick > body * 1.3 && bullish,
+    bearishRejection: upperWick > body * 1.3 && bearish
   };
 }
 
-function emptyResult(reason: string): Evaluation {
+function emptyResult(timeframe: string): Evaluation {
   return {
     signal: "WAIT",
     setup: "NONE",
-    reason,
+    reason: "Not enough valid market data.",
     warning: "No confirmed trade. Protect capital and wait.",
     qualityScore: 0,
-    analysis: reason,
+    analysis: "Insufficient candle history.",
     entry: null,
     sl: null,
     tp1: null,
     tp2: null,
     tp3: null,
     riskPercent: 0.5,
-    trend: "UNKNOWN",
+    trend: "NEUTRAL",
     rsi: 50,
     atr: 0,
     adx: 0,
     buyScore: 0,
     sellScore: 0,
     marketStructure: "RANGE / NO BREAK",
-    htfTrend: "UNKNOWN",
+    htfTrend: "NEUTRAL",
     overextended: false,
-    earlyWarning: false
+    earlyWarning: false,
+    stopLoss: null,
+    takeProfit1: null,
+    takeProfit2: null,
+    takeProfit3: null,
+    timeframe,
+    confirmationTimeframe: HTF[timeframe] || "H1",
+    currentPrice: 0
   };
 }
 
 export function evaluate(
-  candles: C[],
-  higherCandles: C[],
-  timeframe = "M15"
+  inputCandles: C[],
+  inputHigherCandles: C[],
+  timeframe: string
 ): Evaluation {
+  const candles = validCandles(inputCandles);
+  const higher = validCandles(inputHigherCandles);
 
-  if (
-    candles.length < 60 ||
-    higherCandles.length < 30 ||
-    !validCandles(candles) ||
-    !validCandles(higherCandles)
-  ) {
-    return emptyResult("Insufficient or invalid candle data.");
-  }
+  if (candles.length < 60) return emptyResult(timeframe);
 
-  const closes = candles.map(c => c.c);
+  const closes = candles.map(x => x.c);
   const last = candles[candles.length - 1];
   const previous = candles[candles.length - 2];
 
-  const trend = trendData(candles);
-  const higher = trendData(higherCandles);
+  const price = last.c;
+  const fastEMA = ema(closes.slice(-80), 9);
+  const midEMA = ema(closes.slice(-120), 21);
+  const slowEMA = ema(closes.slice(-180), 50);
 
-  const currentRSI = rsi(closes);
+  const rsiValue = rsi(closes);
+  const atrValue = atr(candles);
+  const adxValue = adx(candles);
+
+  const htfTrend = getTrend(higher);
+  const trend = getTrend(candles);
+  const structure = getStructure(candles);
+  const candle = getCandleMomentum(candles);
+
+  if (atrValue <= 0) return emptyResult(timeframe);
+
   const previousRSI = rsi(closes.slice(0, -1));
-  const currentATR = atr(candles);
-  const currentADX = adx(candles);
+  const rsiRising = rsiValue > previousRSI;
+  const rsiFalling = rsiValue < previousRSI;
 
-  if (
-    !Number.isFinite(currentATR) ||
-    currentATR <= 0 ||
-    !Number.isFinite(currentADX)
-  ) {
-    return emptyResult("Invalid market indicator data.");
-  }
+  const emaBullish = fastEMA > midEMA && midEMA > slowEMA;
+  const emaBearish = fastEMA < midEMA && midEMA < slowEMA;
 
-  const recent = candles.slice(-20, -1);
-  const recentHigh = Math.max(...recent.map(c => c.h));
-  const recentLow = Math.min(...recent.map(c => c.l));
+  const priceAboveFast = price > fastEMA;
+  const priceBelowFast = price < fastEMA;
 
-  const bullishCandle = last.c > last.o;
-  const bearishCandle = last.c < last.o;
-
-  const candleRange = Math.max(last.h - last.l, 0.00001);
-  const body = Math.abs(last.c - last.o);
-  const bodyStrength = body / candleRange;
-
-  const rsiRising = currentRSI > previousRSI;
-  const rsiFalling = currentRSI < previousRSI;
+  const recent = candles.slice(-12);
+  const recentHigh = Math.max(...recent.map(x => x.h));
+  const recentLow = Math.min(...recent.map(x => x.l));
 
   const bullishSweep =
-    last.l < recentLow &&
-    last.c > recentLow &&
-    bullishCandle;
+    last.l < Math.min(...candles.slice(-8, -1).map(x => x.l)) &&
+    last.c > last.l + (last.h - last.l) * 0.55;
 
   const bearishSweep =
-    last.h > recentHigh &&
-    last.c < recentHigh &&
-    bearishCandle;
+    last.h > Math.max(...candles.slice(-8, -1).map(x => x.h)) &&
+    last.c < last.l + (last.h - last.l) * 0.45;
 
-  const bullishBreakout =
-    last.c > recentHigh &&
-    bullishCandle;
-
-  const bearishBreakout =
-    last.c < recentLow &&
-    bearishCandle;
-
-  const pullbackBuy =
-    last.l <= trend.ema20 &&
-    last.c > trend.ema20 &&
-    bullishCandle;
-
-  const pullbackSell =
-    last.h >= trend.ema20 &&
-    last.c < trend.ema20 &&
-    bearishCandle;
-
-  const bullishMomentum =
-    bullishCandle &&
-    bodyStrength >= 0.35 &&
-    rsiRising;
-
-  const bearishMomentum =
-    bearishCandle &&
-    bodyStrength >= 0.35 &&
-    rsiFalling;
-
-  const emaDistance = Math.abs(last.c - trend.ema20);
+  const bullishBreak = structure === "BULLISH BREAKOUT";
+  const bearishBreak = structure === "BEARISH BREAKOUT";
 
   const overextended =
-    emaDistance > currentATR * 2.2 ||
-    candleRange > currentATR * 2.8;
+    Math.abs(price - fastEMA) > atrValue * 2.2 ||
+    Math.abs(rsiValue - 50) > 38;
 
-  // Early trend weakening / possible reversal detection.
-
-  const bearishWeakening =
-    trend.bearish &&
-    (
-      bullishSweep ||
-      pullbackBuy ||
-      (rsiRising && bullishCandle) ||
-      (currentRSI < 40 && rsiRising)
-    );
-
-  const bullishWeakening =
-    trend.bullish &&
-    (
-      bearishSweep ||
-      pullbackSell ||
-      (rsiFalling && bearishCandle) ||
-      (currentRSI > 60 && rsiFalling)
-    );
-
-  const marketStructure =
-    bullishBreakout ? "BULLISH BREAKOUT" :
-    bearishBreakout ? "BEARISH BREAKOUT" :
-    trend.bullish ? "BULLISH TREND" :
-    trend.bearish ? "BEARISH TREND" :
-    "RANGE / NO BREAK";
-
-  const htfTrend =
-    higher.bullish ? "BULLISH" :
-    higher.bearish ? "BEARISH" :
-    "NEUTRAL";
-
-  // Quantum-inspired quantitative scoring.
-  // This is a weighted statistical model, not quantum computing.
+  // QUANTUM-INSPIRED MULTI-FACTOR SCORING
+  // Combines independent market evidence into directional scores.
 
   let buy = 0;
   let sell = 0;
 
-  if (trend.bullish) buy += 18;
-  if (trend.bearish) sell += 18;
+  // 1. EMA trend alignment
+  if (emaBullish) buy += 18;
+  if (emaBearish) sell += 18;
 
-  if (higher.bullish) buy += 18;
-  if (higher.bearish) sell += 18;
+  if (priceAboveFast) buy += 7;
+  if (priceBelowFast) sell += 7;
 
-  if (trend.ema20 > trend.ema50) buy += 8;
-  if (trend.ema20 < trend.ema50) sell += 8;
+  // 2. Higher timeframe context
+  if (htfTrend === "BULLISH") buy += 12;
+  if (htfTrend === "BEARISH") sell += 12;
 
-  if (currentRSI > 52 && currentRSI < 72) buy += 10;
-  if (currentRSI < 48 && currentRSI > 20) sell += 10;
+  // 3. RSI momentum
+  if (rsiValue >= 52 && rsiValue <= 68) buy += 12;
+  if (rsiValue <= 48 && rsiValue >= 32) sell += 12;
 
-  if (rsiRising) buy += 5;
-  if (rsiFalling) sell += 5;
+  if (rsiRising && rsiValue < 48) buy += 7;
+  if (rsiFalling && rsiValue > 52) sell += 7;
 
-  if (bullishMomentum) buy += 8;
-  if (bearishMomentum) sell += 8;
+  if (rsiValue < 25 && rsiRising) buy += 9;
+  if (rsiValue > 75 && rsiFalling) sell += 9;
 
-  if (bullishSweep) buy += 15;
-  if (bearishSweep) sell += 15;
+  // 4. Market structure
+  if (structure.includes("BULLISH")) buy += 14;
+  if (structure.includes("BEARISH")) sell += 14;
 
-  if (bullishBreakout) buy += 12;
-  if (bearishBreakout) sell += 12;
+  if (bullishBreak) buy += 8;
+  if (bearishBreak) sell += 8;
 
-  if (pullbackBuy) buy += 12;
-  if (pullbackSell) sell += 12;
+  // 5. Candle confirmation
+  if (candle.bullish) buy += candle.bodyRatio > 0.55 ? 9 : 4;
+  if (candle.bearish) sell += candle.bodyRatio > 0.55 ? 9 : 4;
 
-  if (currentADX >= 20) {
-    if (trend.bullish) buy += 5;
-    if (trend.bearish) sell += 5;
+  if (candle.bullishEngulf) buy += 9;
+  if (candle.bearishEngulf) sell += 9;
+
+  if (candle.bullishRejection || bullishSweep) buy += 8;
+  if (candle.bearishRejection || bearishSweep) sell += 8;
+
+  // 6. ADX trend strength
+  if (adxValue >= 20) {
+    if (emaBullish) buy += 6;
+    if (emaBearish) sell += 6;
   }
 
-  // Early reversal evidence adds weight, but does not confirm a trade.
+  // 7. Early reversal detection
+  const bullishWeakening =
+    trend === "BEARISH" &&
+    rsiRising &&
+    (bullishSweep || candle.bullishRejection || priceAboveFast);
 
-  if (bearishWeakening) buy += 12;
-  if (bullishWeakening) sell += 12;
+  const bearishWeakening =
+    trend === "BULLISH" &&
+    rsiFalling &&
+    (bearishSweep || candle.bearishRejection || priceBelowFast);
 
+  if (bullishWeakening) buy += 12;
+  if (bearishWeakening) sell += 12;
+
+  // 8. Avoid chasing exhausted moves
   if (overextended) {
-    buy -= 12;
-    sell -= 12;
+    if (buy > sell) buy -= 12;
+    if (sell > buy) sell -= 12;
   }
 
-  if (currentADX < 15) {
-    buy -= 8;
-    sell -= 8;
-  }
-
+  // Normalize
   buy = clamp(Math.round(buy), 0, 100);
   sell = clamp(Math.round(sell), 0, 100);
 
-  const gap = Math.abs(buy - sell);
-  const bestScore = Math.max(buy, sell);
+  const difference = Math.abs(buy - sell);
+  const direction = buy > sell ? "BUY" : "SELL";
+  const winningScore = Math.max(buy, sell);
 
-  // Early warnings are informational only.
+  const bullishTrigger =
+    bullishBreak ||
+    bullishSweep ||
+    candle.bullishEngulf ||
+    candle.bullishRejection ||
+    (priceAboveFast && rsiRising);
 
+  const bearishTrigger =
+    bearishBreak ||
+    bearishSweep ||
+    candle.bearishEngulf ||
+    candle.bearishRejection ||
+    (priceBelowFast && rsiFalling);
+
+  // EARLY SIGNALS: lower threshold, clearly separated from confirmation.
   const earlyBuy =
-    buy >= 30 &&
-    buy >= sell + 6 &&
-    !overextended &&
-    (
-      bullishSweep ||
-      pullbackBuy ||
-      bullishBreakout ||
-      bullishMomentum ||
-      bearishWeakening
-    );
+    buy >= 37 &&
+    buy - sell >= 7 &&
+    bullishTrigger &&
+    !overextended;
 
   const earlySell =
-    sell >= 30 &&
-    sell >= buy + 6 &&
-    !overextended &&
-    (
-      bearishSweep ||
-      pullbackSell ||
-      bearishBreakout ||
-      bearishMomentum ||
-      bullishWeakening
-    );
+    sell >= 37 &&
+    sell - buy >= 7 &&
+    bearishTrigger &&
+    !overextended;
 
-  // Confirmed signals require stronger evidence and HTF agreement.
+  const earlyWarning = earlyBuy || earlySell;
 
-  const confirmedBuy =
-    buy >= 72 &&
-    gap >= 18 &&
-    higher.bullish &&
-    !overextended &&
-    currentADX >= 18 &&
-    (
-      bullishBreakout ||
-      bullishSweep ||
-      pullbackBuy
-    );
+  // CONFIRMED SIGNALS
+  // HTF disagreement reduces confidence but does not automatically block.
+  const htfConflict =
+    (direction === "BUY" && htfTrend === "BEARISH") ||
+    (direction === "SELL" && htfTrend === "BULLISH");
 
-  const confirmedSell =
-    sell >= 72 &&
-    gap >= 18 &&
-    higher.bearish &&
+  let confirmationThreshold = timeframe === "M1" ? 68 : 61;
+
+  if (timeframe === "M1") confirmationThreshold += 4;
+  if (htfConflict) confirmationThreshold += 9;
+
+  const hasTrigger = direction === "BUY" ? bullishTrigger : bearishTrigger;
+
+  const confirmed =
+    winningScore >= confirmationThreshold &&
+    difference >= 13 &&
+    hasTrigger &&
     !overextended &&
-    currentADX >= 18 &&
-    (
-      bearishBreakout ||
-      bearishSweep ||
-      pullbackSell
-    );
+    (adxValue >= 12 || bullishSweep || bearishSweep);
 
   let signal: Signal = "WAIT";
   let setup = "NONE";
-  let reason = "No high-quality setup.";
+  let reason = "No sufficiently strong directional setup.";
 
-  if (confirmedBuy) {
-    signal = "BUY";
-    setup = "CONFIRMED BUY";
-    reason = "Bullish setup confirmed by multi-timeframe analysis.";
-  } else if (confirmedSell) {
-    signal = "SELL";
-    setup = "CONFIRMED SELL";
-    reason = "Bearish setup confirmed by multi-timeframe analysis.";
+  if (confirmed) {
+    signal = direction as Signal;
+    setup = `CONFIRMED ${direction}`;
+    reason = `${direction} confirmed by multi-factor market analysis.`;
   } else if (earlyBuy) {
     setup = "POTENTIAL BUY";
-    reason = "Early bullish or reversal evidence detected. Waiting for confirmation.";
+    reason = "Early bullish momentum detected. Waiting for confirmation.";
   } else if (earlySell) {
     setup = "POTENTIAL SELL";
-    reason = "Early bearish or reversal evidence detected. Waiting for confirmation.";
+    reason = "Early bearish momentum detected. Waiting for confirmation.";
   } else if (overextended) {
-    reason = "Overextended market. Waiting for a confirmed pullback.";
-  } else if (currentADX < 15) {
-    reason = "Market trend strength is weak.";
-  } else if (gap < 15) {
+    reason = "Price is extended. Avoid chasing the move.";
+  } else if (difference < 7) {
     reason = "BUY and SELL evidence are too close.";
   }
 
+  // ATR-BASED TRADE LEVELS
   let entry: number | null = null;
   let sl: number | null = null;
   let tp1: number | null = null;
@@ -491,62 +518,52 @@ export function evaluate(
   let tp3: number | null = null;
 
   if (signal !== "WAIT") {
-    entry = last.c;
+    entry = price;
 
-    const swing = candles.slice(-8);
+    const stopDistance = atrValue * 1.35;
 
     if (signal === "BUY") {
-      const low = Math.min(...swing.map(c => c.l));
-      sl = low - currentATR * 0.25;
-
-      const risk = entry - sl;
-
-      tp1 = entry + risk;
-      tp2 = entry + risk * 1.5;
-      tp3 = entry + risk * 2;
+      sl = entry - stopDistance;
+      tp1 = entry + stopDistance * 1.0;
+      tp2 = entry + stopDistance * 1.6;
+      tp3 = entry + stopDistance * 2.3;
     } else {
-      const high = Math.max(...swing.map(c => c.h));
-      sl = high + currentATR * 0.25;
-
-      const risk = sl - entry;
-
-      tp1 = entry - risk;
-      tp2 = entry - risk * 1.5;
-      tp3 = entry - risk * 2;
+      sl = entry + stopDistance;
+      tp1 = entry - stopDistance * 1.0;
+      tp2 = entry - stopDistance * 1.6;
+      tp3 = entry - stopDistance * 2.3;
     }
 
-    if (
-      !Number.isFinite(entry) ||
-      !Number.isFinite(sl) ||
-      !Number.isFinite(tp1) ||
-      !Number.isFinite(tp2) ||
-      !Number.isFinite(tp3) ||
-      (signal === "BUY" && (sl >= entry || tp1 <= entry)) ||
-      (signal === "SELL" && (sl <= entry || tp1 >= entry))
-    ) {
-      signal = "WAIT";
-      setup = "NONE";
-      reason = "Invalid risk calculation.";
-      entry = null;
-      sl = null;
-      tp1 = null;
-      tp2 = null;
-      tp3 = null;
-    }
+    entry = round(entry, 3);
+    sl = round(sl, 3);
+    tp1 = round(tp1, 3);
+    tp2 = round(tp2, 3);
+    tp3 = round(tp3, 3);
   }
 
-  const earlyWarning = earlyBuy || earlySell;
+  const qualityScore = clamp(
+    Math.round(winningScore * 0.7 + Math.min(difference, 30)),
+    0,
+    100
+  );
+
+  const warning =
+    signal === "WAIT"
+      ? "No confirmed trade. Protect capital and wait."
+      : htfConflict
+        ? "Counter-trend signal. Use reduced risk and extra confirmation."
+        : "Check spread, execution and risk before entering.";
 
   const analysis = [
-    `Market structure: ${marketStructure}`,
+    `Market structure: ${structure}`,
     `HTF trend: ${htfTrend}`,
     `BUY score: ${buy}`,
     `SELL score: ${sell}`,
-    `ADX: ${currentADX.toFixed(2)}`,
-    `RSI: ${currentRSI.toFixed(2)}`,
-    `ATR: ${currentATR.toFixed(2)}`,
+    `ADX: ${round(adxValue)}`,
+    `RSI: ${round(rsiValue)}`,
+    `ATR: ${round(atrValue, 3)}`,
     `Overextended: ${overextended}`,
-    `Early reversal watch: ${bearishWeakening || bullishWeakening}`,
+    `Early reversal watch: ${bullishWeakening || bearishWeakening}`,
     `Early warning: ${earlyWarning}`,
     `Timeframe: ${timeframe}`,
     `Reason: ${reason}`
@@ -556,27 +573,31 @@ export function evaluate(
     signal,
     setup,
     reason,
-    warning:
-      signal === "WAIT"
-        ? "No confirmed trade. Protect capital and wait."
-        : "Risk management required. No guaranteed outcome.",
-    qualityScore: bestScore,
+    warning,
+    qualityScore,
     analysis,
     entry,
     sl,
     tp1,
     tp2,
     tp3,
-    riskPercent: 0.5,
-    trend: marketStructure,
-    rsi: Number(currentRSI.toFixed(2)),
-    atr: Number(currentATR.toFixed(2)),
-    adx: Number(currentADX.toFixed(2)),
+    riskPercent: htfConflict ? 0.25 : 0.5,
+    trend,
+    rsi: round(rsiValue),
+    atr: round(atrValue, 3),
+    adx: round(adxValue),
     buyScore: buy,
     sellScore: sell,
-    marketStructure,
+    marketStructure: structure,
     htfTrend,
     overextended,
-    earlyWarning
+    earlyWarning,
+    stopLoss: sl,
+    takeProfit1: tp1,
+    takeProfit2: tp2,
+    takeProfit3: tp3,
+    timeframe,
+    confirmationTimeframe: HTF[timeframe] || "H1",
+    currentPrice: price
   };
 }
