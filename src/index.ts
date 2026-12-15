@@ -6,12 +6,21 @@ interface Env {
   DISCORD_WEBHOOK_URL: string;
   SIGNAL_KV: {
     get(key: string): Promise<string | null>;
-    put(key: string, value: string): Promise<void>;
+    put(
+      key: string,
+      value: string,
+      options?: { expirationTtl?: number }
+    ): Promise<void>;
   };
 }
 
+const BOT_NAME = "PINJOLLI GOLD";
+const EDITION = "LIMITED EDITION PRO";
 const SYMBOL = "XAUUSD";
+const HISTORY_KEY = "signal_history";
 const SIGNAL_KEY = "last_discord_signal";
+const MAX_HISTORY = 50;
+const SIGNAL_MIN_SCORE = 60;
 
 const INTERVALS: Record<string, string> = {
   M15: "15m",
@@ -20,6 +29,17 @@ const INTERVALS: Record<string, string> = {
   H4: "4h",
   D1: "1d"
 };
+
+const PERIODS: Record<string, number> = {
+  M15: 900,
+  M30: 1800,
+  H1: 3600,
+  H4: 14400,
+  D1: 86400
+};
+
+// Prevent overlapping scheduled executions in the same isolate.
+let discordBusy = false;
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -31,6 +51,26 @@ function json(data: unknown, status = 200) {
   });
 }
 
+function timestamp(value: unknown): number {
+  if (typeof value === "number") {
+    return Math.floor(value > 1e12 ? value / 1000 : value);
+  }
+
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed)
+    ? Math.floor(parsed / 1000)
+    : NaN;
+}
+
+function price(value: unknown): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(2) : "N/A";
+}
+
+function validNumber(value: unknown): boolean {
+  return Number.isFinite(Number(value));
+}
+
 async function biquote(endpoint: string): Promise<any> {
   const response = await fetch(
     `https://biquote.io/api/${endpoint}`,
@@ -40,9 +80,13 @@ async function biquote(endpoint: string): Promise<any> {
     }
   );
 
-  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(`Biquote HTTP ${response.status}`);
+  }
 
-  if (!response.ok || data.error) {
+  const data = await response.json() as any;
+
+  if (data.error) {
     throw new Error(
       data.message || data.error || "Gold data unavailable"
     );
@@ -54,32 +98,49 @@ async function biquote(endpoint: string): Promise<any> {
 async function getQuote() {
   const data = await biquote(`${SYMBOL}?allowStale=false`);
 
-  const price = Number(data.mid);
-  const timestamp = Date.parse(data.timestamp);
+  const currentPrice = Number(data.mid);
+  const spread = Number(data.spread);
+  const quoteTimestamp = timestamp(data.timestamp);
 
   if (
-    !Number.isFinite(price) ||
-    price <= 0 ||
-    !Number.isFinite(timestamp)
+    !Number.isFinite(currentPrice) ||
+    currentPrice <= 0 ||
+    !Number.isFinite(spread) ||
+    spread < 0 ||
+    !Number.isFinite(quoteTimestamp)
   ) {
     throw new Error("Invalid XAUUSD quote");
+  }
+
+  const quoteAgeSeconds = Number(data.quoteAgeSeconds);
+
+  if (
+    data.stale === true ||
+    (Number.isFinite(quoteAgeSeconds) && quoteAgeSeconds > 120)
+  ) {
+    throw new Error("Gold quote is stale");
   }
 
   return {
     pair: "XAU/USD",
     symbol: SYMBOL,
-    price,
-    spread: Number(data.spread),
-    timestamp: Math.floor(timestamp / 1000),
-    stale: Boolean(data.stale),
-    quoteAgeSeconds: Number(data.quoteAgeSeconds)
+    price: currentPrice,
+    spread,
+    timestamp: quoteTimestamp,
+    stale: false,
+    quoteAgeSeconds: Number.isFinite(quoteAgeSeconds)
+      ? quoteAgeSeconds
+      : null,
+    provider: "Biquote"
   };
 }
 
 async function getCandles(tf: string): Promise<C[]> {
   const interval = INTERVALS[tf];
 
-  if (!interval) throw new Error("Invalid timeframe");
+  if (!interval) {
+    throw new Error("Invalid timeframe");
+  }
 
   const data = await biquote(
     `${SYMBOL}/ohlc?interval=${interval}&limit=500`
@@ -92,7 +153,7 @@ async function getCandles(tf: string): Promise<C[]> {
   const candles: C[] = data.bars
     .filter((item: any) => item.isOpen !== true)
     .map((item: any) => ({
-      t: Math.floor(Date.parse(item.openTime) / 1000),
+      t: timestamp(item.openTime),
       o: Number(item.open),
       h: Number(item.high),
       l: Number(item.low),
@@ -107,11 +168,22 @@ async function getCandles(tf: string): Promise<C[]> {
     )
     .sort((a: C, b: C) => a.t - b.t);
 
-  if (candles.length < 50) {
+  const unique: C[] = [];
+
+  for (const candle of candles) {
+    if (
+      unique.length === 0 ||
+      candle.t > unique[unique.length - 1].t
+    ) {
+      unique.push(candle);
+    }
+  }
+
+  if (unique.length < 60) {
     throw new Error("Insufficient Gold candles");
   }
 
-  return candles;
+  return unique;
 }
 
 async function buildSignal(tf: string) {
@@ -121,12 +193,11 @@ async function buildSignal(tf: string) {
     throw new Error("Invalid confirmation timeframe");
   }
 
-  const [candles, higherCandles, quote] =
-    await Promise.all([
-      getCandles(tf),
-      getCandles(higherTf),
-      getQuote()
-    ]);
+  const [candles, higherCandles, quote] = await Promise.all([
+    getCandles(tf),
+    getCandles(higherTf),
+    getQuote()
+  ]);
 
   const result: any = evaluate(
     candles,
@@ -136,105 +207,232 @@ async function buildSignal(tf: string) {
 
   return {
     ...result,
+
     pair: "XAU/USD",
     symbol: SYMBOL,
+
     timeframe: tf,
     confirmationTimeframe: higherTf,
+
     currentPrice: quote.price,
     spread: quote.spread,
     quoteTimestamp: quote.timestamp,
+    quoteAgeSeconds: quote.quoteAgeSeconds,
+
+    signalCandleTime: candles[candles.length - 1].t,
+
     provider: "Biquote",
     fetchedAt: Math.floor(Date.now() / 1000)
   };
 }
 
-function price(value: unknown) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n.toFixed(2) : "N/A";
-}
-
-async function postNewDiscordSignal(env: Env) {
-  if (!env.DISCORD_WEBHOOK_URL) {
-    throw new Error("DISCORD_WEBHOOK_URL missing");
-  }
-
-  if (!env.SIGNAL_KV) {
-    throw new Error("SIGNAL_KV binding missing");
-  }
-
-  const result: any = await buildSignal("M15");
-  const signal = String(result.signal || "").toUpperCase();
-
-  console.log("Gold signal checked:", signal);
-
-  if (signal !== "BUY" && signal !== "SELL") {
-    return;
-  }
+function validTrade(result: any): boolean {
+  const signal = String(result.signal).toUpperCase();
 
   const entry = Number(result.entry);
   const sl = Number(result.stopLoss);
   const tp1 = Number(result.takeProfit1);
   const tp2 = Number(result.takeProfit2);
   const tp3 = Number(result.takeProfit3);
+  const score = Number(result.qualityScore);
 
-  if (![entry, sl, tp1, tp2, tp3].every(Number.isFinite)) {
-    throw new Error("Signal has invalid entry or risk levels");
+  if (
+    ![entry, sl, tp1, tp2, tp3, score].every(Number.isFinite) ||
+    entry <= 0 ||
+    score < SIGNAL_MIN_SCORE
+  ) {
+    return false;
   }
 
-  const signature = [
-    signal, entry, sl, tp1, tp2, tp3
-  ].map(String).join("|");
-
-  const previous = await env.SIGNAL_KV.get(SIGNAL_KEY);
-
-  if (previous === signature) {
-    console.log("Duplicate signal skipped");
-    return;
+  if (signal === "BUY") {
+    return sl < entry && tp1 > entry && tp2 > tp1 && tp3 > tp2;
   }
 
+  if (signal === "SELL") {
+    return sl > entry && tp1 < entry && tp2 < tp1 && tp3 < tp2;
+  }
+
+  return false;
+}
+
+async function getHistory(env: Env): Promise<any[]> {
+  const stored = await env.SIGNAL_KV.get(HISTORY_KEY);
+
+  if (!stored) return [];
+
+  try {
+    const parsed = JSON.parse(stored);
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY) : [];
+  } catch {
+    console.error("Signal history parsing error");
+    return [];
+  }
+}
+
+async function sendDiscord(
+  env: Env,
+  result: any
+): Promise<void> {
+  const signal = String(result.signal).toUpperCase();
   const isBuy = signal === "BUY";
 
   const payload = {
-    username: "PINJOLLI GOLD",
+    username: BOT_NAME,
     embeds: [{
-      title: `${isBuy ? "🟢" : "🔴"} ${signal} XAUUSD | M15`,
-      description: "New Gold signal detected. Manual MT5 execution only. Verify market conditions and risk.",
+      title: `${isBuy ? "🟢" : "🔴"} ${signal} XAUUSD | ${result.timeframe}`,
+
+      description:
+        `**${EDITION}**\n` +
+        "New Gold signal detected.\n" +
+        "Manual MT5 execution only. Verify risk before entry.",
+
       color: isBuy ? 3066993 : 15158332,
+
       fields: [
-        { name: "Entry", value: price(entry), inline: true },
-        { name: "Stop Loss", value: price(sl), inline: true },
-        { name: "TP1", value: price(tp1), inline: true },
-        { name: "TP2", value: price(tp2), inline: true },
-        { name: "TP3", value: price(tp3), inline: true },
-        { name: "Quality Score", value: `${result.qualityScore ?? "N/A"}/100`, inline: true },
+        { name: "Entry", value: price(result.entry), inline: true },
+        { name: "Stop Loss", value: price(result.stopLoss), inline: true },
+        { name: "TP1", value: price(result.takeProfit1), inline: true },
+        { name: "TP2", value: price(result.takeProfit2), inline: true },
+        { name: "TP3", value: price(result.takeProfit3), inline: true },
+
+        { name: "Quality", value: `${result.qualityScore}/100`, inline: true },
         { name: "Current Price", value: price(result.currentPrice), inline: true },
         { name: "Spread", value: price(result.spread), inline: true },
-        { name: "Trend", value: String(result.trend || "N/A"), inline: true }
+
+        { name: "Trend", value: String(result.trend), inline: true },
+        { name: "RSI", value: price(result.rsi), inline: true },
+        { name: "ATR", value: price(result.atr), inline: true },
+
+        { name: "Confirmation", value: result.confirmationTimeframe, inline: true }
       ],
+
       footer: {
-        text: "PINJOLLI GOLD • LIMITED EDITION PRO • Manual MT5"
+        text: `${BOT_NAME} • ${EDITION} • Manual MT5`
       },
+
       timestamp: new Date().toISOString()
     }]
   };
 
   const response = await fetch(env.DISCORD_WEBHOOK_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10000)
   });
 
   if (!response.ok) {
     const errorBody = await response.text();
 
     throw new Error(
-      `Discord HTTP ${response.status}: ${errorBody.slice(0, 500)}`
+      `Discord HTTP ${response.status}: ${errorBody.slice(0, 300)}`
     );
   }
+}
 
-  await env.SIGNAL_KV.put(SIGNAL_KEY, signature);
+async function postNewDiscordSignal(env: Env) {
+  if (discordBusy) {
+    console.log("Previous Discord execution still running");
+    return;
+  }
 
-  console.log("Discord signal sent:", signal);
+  discordBusy = true;
+
+  try {
+    if (!env.DISCORD_WEBHOOK_URL) {
+      throw new Error("DISCORD_WEBHOOK_URL missing");
+    }
+
+    if (!env.SIGNAL_KV) {
+      throw new Error("SIGNAL_KV binding missing");
+    }
+
+    const result = await buildSignal("M15");
+    const signal = String(result.signal).toUpperCase();
+
+    console.log("PINJOLLI GOLD checked:", signal);
+
+    if (signal !== "BUY" && signal !== "SELL") {
+      console.log("No confirmed trade");
+      return;
+    }
+
+    if (!validTrade(result)) {
+      console.log("Trade rejected by quality/risk validation");
+      return;
+    }
+
+    const candleTime = Number(result.signalCandleTime);
+
+    if (!Number.isFinite(candleTime) || candleTime <= 0) {
+      throw new Error("Invalid signal candle timestamp");
+    }
+
+    const candleKey = `discord_sent:M15:${candleTime}`;
+
+    const alreadySent = await env.SIGNAL_KV.get(candleKey);
+
+    if (alreadySent === "sent") {
+      console.log("Signal already sent for this candle");
+      return;
+    }
+
+    await sendDiscord(env, result);
+
+    const history = await getHistory(env);
+
+    const record = {
+      signal,
+      symbol: SYMBOL,
+      timeframe: "M15",
+      confirmationTimeframe: "H1",
+
+      entry: Number(result.entry),
+      stopLoss: Number(result.stopLoss),
+
+      takeProfit1: Number(result.takeProfit1),
+      takeProfit2: Number(result.takeProfit2),
+      takeProfit3: Number(result.takeProfit3),
+
+      qualityScore: Number(result.qualityScore),
+      trend: result.trend,
+
+      rsi: result.rsi,
+      atr: result.atr,
+
+      candleTime,
+      sentAt: Math.floor(Date.now() / 1000)
+    };
+
+    history.unshift(record);
+
+    const signature = [
+      signal,
+      candleTime,
+      result.entry,
+      result.stopLoss
+    ].join("|");
+
+    await Promise.all([
+      env.SIGNAL_KV.put(candleKey, "sent", {
+        expirationTtl: 2592000
+      }),
+
+      env.SIGNAL_KV.put(SIGNAL_KEY, signature),
+
+      env.SIGNAL_KV.put(
+        HISTORY_KEY,
+        JSON.stringify(history.slice(0, MAX_HISTORY))
+      )
+    ]);
+
+    console.log("PINJOLLI PRO signal delivered:", signal);
+
+  } finally {
+    discordBusy = false;
+  }
 }
 
 export default {
@@ -246,17 +444,22 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
+    if (request.method !== "GET") {
+      return json({ error: "Method not allowed" }, 405);
+    }
+
     try {
       if (path === "/api/health") {
         return json({
           status: "online",
-          bot: "PINJOLLI GOLD",
-          edition: "LIMITED EDITION PRO",
+          bot: BOT_NAME,
+          edition: EDITION,
           symbol: SYMBOL,
           provider: "Biquote",
           mode: "MANUAL MT5",
           discord: Boolean(env.DISCORD_WEBHOOK_URL),
-          kv: Boolean(env.SIGNAL_KV)
+          kv: Boolean(env.SIGNAL_KV),
+          timeframes: Object.keys(INTERVALS)
         });
       }
 
@@ -266,9 +469,11 @@ export default {
 
       if (path === "/api/candles") {
         const tf = url.searchParams.get("tf") || "M15";
+
         if (!INTERVALS[tf]) {
           return json({ error: "Invalid timeframe" }, 400);
         }
+
         return json({
           symbol: SYMBOL,
           timeframe: tf,
@@ -278,21 +483,39 @@ export default {
 
       if (path === "/api/signal") {
         const tf = url.searchParams.get("tf") || "M15";
+
         if (!INTERVALS[tf]) {
           return json({ error: "Invalid timeframe" }, 400);
         }
+
         return json(await buildSignal(tf));
       }
 
+      if (path === "/api/history") {
+        if (!env.SIGNAL_KV) {
+          return json({ error: "KV unavailable" }, 503);
+        }
+
+        return json({
+          bot: BOT_NAME,
+          edition: EDITION,
+          symbol: SYMBOL,
+          total: (await getHistory(env)).length,
+          signals: await getHistory(env)
+        });
+      }
+
       return json({ error: "API route not found" }, 404);
+
     } catch (error) {
       const message = error instanceof Error
         ? error.message
         : "Unknown server error";
 
-      console.error("API error:", message);
+      console.error("PINJOLLI API error:", message);
 
       return json({
+        status: "error",
         signal: "WAIT",
         error: message,
         symbol: SYMBOL
@@ -308,7 +531,7 @@ export default {
     ctx.waitUntil(
       postNewDiscordSignal(env).catch(error => {
         console.error(
-          "Discord signal error:",
+          "PINJOLLI CRON ERROR:",
           error instanceof Error ? error.message : error
         );
       })
