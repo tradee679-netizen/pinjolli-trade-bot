@@ -17,19 +17,29 @@ export const HTF: Record<string, string> = {
 
 type Signal = "BUY" | "SELL" | "WAIT";
 
-function ema(values: number[], period: number): number | null {
-  if (values.length < period) return null;
+function emaSeries(values: number[], period: number): (number | null)[] {
+  const result: (number | null)[] = Array(values.length).fill(null);
 
-  let result =
+  if (values.length < period) return result;
+
+  let current =
     values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+
+  result[period - 1] = current;
 
   const multiplier = 2 / (period + 1);
 
   for (let i = period; i < values.length; i++) {
-    result += (values[i] - result) * multiplier;
+    current += (values[i] - current) * multiplier;
+    result[i] = current;
   }
 
   return result;
+}
+
+function ema(values: number[], period: number): number | null {
+  const series = emaSeries(values, period);
+  return series[series.length - 1] ?? null;
 }
 
 function rsi(values: number[], period = 14): number | null {
@@ -38,40 +48,58 @@ function rsi(values: number[], period = 14): number | null {
   let gains = 0;
   let losses = 0;
 
-  for (let i = values.length - period; i < values.length; i++) {
+  for (let i = 1; i <= period; i++) {
     const change = values[i] - values[i - 1];
     if (change > 0) gains += change;
     else losses -= change;
   }
 
-  if (losses === 0) return 100;
-  if (gains === 0) return 0;
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
 
-  return 100 - 100 / (1 + gains / losses);
+  for (let i = period + 1; i < values.length; i++) {
+    const change = values[i] - values[i - 1];
+
+    avgGain =
+      (avgGain * (period - 1) + Math.max(change, 0)) / period;
+
+    avgLoss =
+      (avgLoss * (period - 1) + Math.max(-change, 0)) / period;
+  }
+
+  if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
+  if (avgGain === 0) return 0;
+
+  return 100 - 100 / (1 + avgGain / avgLoss);
 }
 
 function macd(values: number[]) {
+  const fast = emaSeries(values, 12);
+  const slow = emaSeries(values, 26);
+
   const line: number[] = [];
 
   for (let i = 0; i < values.length; i++) {
-    const fast = ema(values.slice(0, i + 1), 12);
-    const slow = ema(values.slice(0, i + 1), 26);
-
-    if (fast !== null && slow !== null) {
-      line.push(fast - slow);
+    if (fast[i] !== null && slow[i] !== null) {
+      line.push(fast[i]! - slow[i]!);
     }
   }
 
+  if (line.length < 35) return null;
+
   const signal = ema(line, 9);
 
-  if (signal === null || line.length === 0) return null;
+  if (signal === null) return null;
 
   const current = line[line.length - 1];
+  const previous = line[line.length - 2];
 
   return {
     line: current,
     signal,
-    histogram: current - signal
+    histogram: current - signal,
+    previousHistogram:
+      previous - (ema(line.slice(0, -1), 9) ?? previous)
   };
 }
 
@@ -97,27 +125,37 @@ function atr(candles: C[], period = 14): number | null {
 }
 
 function validate(candles: C[]): boolean {
-  return candles.length >= 50 && candles.every(c =>
-    Number.isFinite(c.t) &&
-    Number.isFinite(c.o) &&
-    Number.isFinite(c.h) &&
-    Number.isFinite(c.l) &&
-    Number.isFinite(c.c) &&
-    c.o > 0 &&
-    c.l > 0 &&
-    c.h >= c.l &&
-    c.o >= c.l &&
-    c.o <= c.h &&
-    c.c >= c.l &&
-    c.c <= c.h
-  );
+  if (!Array.isArray(candles) || candles.length < 60) return false;
+
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+
+    if (
+      !Number.isFinite(c.t) ||
+      !Number.isFinite(c.o) ||
+      !Number.isFinite(c.h) ||
+      !Number.isFinite(c.l) ||
+      !Number.isFinite(c.c) ||
+      c.o <= 0 ||
+      c.l <= 0 ||
+      c.h < c.l ||
+      c.o < c.l ||
+      c.o > c.h ||
+      c.c < c.l ||
+      c.c > c.h
+    ) return false;
+
+    if (i > 0 && c.t <= candles[i - 1].t) return false;
+  }
+
+  return true;
 }
 
 function wait(reason: string, score = 0) {
   return {
     signal: "WAIT" as Signal,
     reason,
-    warning: "Wait for confirmed market conditions",
+    warning: "No confirmed trade. Protect capital and wait.",
     qualityScore: score
   };
 }
@@ -158,11 +196,7 @@ export function evaluate(
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
 
-  const baselinePeriod =
-    closes.length >= 200 ? 200 :
-    closes.length >= 100 ? 100 : 50;
-
-  const baseline = ema(closes, baselinePeriod);
+  const baseline = ema(closes, 50);
 
   const higher20 = ema(higherCloses, 20);
   const higher50 = ema(higherCloses, 50);
@@ -186,6 +220,7 @@ export function evaluate(
   }
 
   const recent = candles.slice(-21, -1);
+
   const recentHigh = Math.max(...recent.map(c => c.h));
   const recentLow = Math.min(...recent.map(c => c.l));
 
@@ -206,19 +241,23 @@ export function evaluate(
 
   const bullishMomentum =
     currentRsi >= 50 &&
-    currentRsi <= 75 &&
-    currentMacd.histogram > 0;
+    currentRsi <= 70 &&
+    currentMacd.histogram > 0 &&
+    currentMacd.histogram >= currentMacd.previousHistogram;
 
   const bearishMomentum =
-    currentRsi >= 25 &&
+    currentRsi >= 30 &&
     currentRsi <= 50 &&
-    currentMacd.histogram < 0;
+    currentMacd.histogram < 0 &&
+    currentMacd.histogram <= currentMacd.previousHistogram;
 
   const bullishCandle =
-    last.c > last.o && last.c > previous.c;
+    last.c > last.o &&
+    last.c > previous.c;
 
   const bearishCandle =
-    last.c < last.o && last.c < previous.c;
+    last.c < last.o &&
+    last.c < previous.c;
 
   let buyScore = 0;
   let sellScore = 0;
@@ -244,15 +283,15 @@ export function evaluate(
   const bestScore = Math.max(buyScore, sellScore);
   const difference = Math.abs(buyScore - sellScore);
 
-  const bullish = buyScore > sellScore;
-  const selectedScore = bullish ? buyScore : sellScore;
-
-  if (bestScore < 5 || difference < 2) {
+  if (bestScore < 6 || difference < 3) {
     return wait(
-      `Waiting for confirmation | BUY ${buyScore}/10 | SELL ${sellScore}/10`,
+      `Waiting for PRO confirmation | BUY ${buyScore}/10 | SELL ${sellScore}/10`,
       bestScore * 10
     );
   }
+
+  const bullish = buyScore > sellScore;
+  const selectedScore = bullish ? buyScore : sellScore;
 
   const direction = bullish ? 1 : -1;
   const entry = last.c;
@@ -268,9 +307,9 @@ export function evaluate(
   return {
     signal: (bullish ? "BUY" : "SELL") as Signal,
 
-    reason: "Multi-indicator Gold trend and momentum analysis",
+    reason: "PINJOLLI GOLD PRO - Trend, momentum and market structure confirmed",
 
-    warning: "Manual MT5 only. Confirm spread, volatility and risk.",
+    warning: "Manual MT5 only. Confirm spread, execution and risk before entry.",
 
     qualityScore: Math.min(100, selectedScore * 10),
 
@@ -294,12 +333,15 @@ export function evaluate(
       EMA20: Number(ema20.toFixed(2)),
       EMA50: Number(ema50.toFixed(2)),
       Baseline: Number(baseline.toFixed(2)),
-      BaselinePeriod: baselinePeriod,
+      BaselinePeriod: 50,
+
       HigherEMA20: Number(higher20.toFixed(2)),
       HigherEMA50: Number(higher50.toFixed(2)),
+
       Structure: bullish
         ? bullishBreak ? "BULLISH BREAK" : "BULLISH"
         : bearishBreak ? "BEARISH BREAK" : "BEARISH",
+
       BuyScore: buyScore,
       SellScore: sellScore
     }
