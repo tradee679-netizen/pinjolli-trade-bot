@@ -14,25 +14,74 @@ interface Env {
   };
 }
 
+interface Quote {
+  mid: number;
+  bid: number | null;
+  ask: number | null;
+  spread: number;
+  timestamp: number;
+  ageSeconds: number;
+}
+
+interface TradeSignal {
+  signal: "BUY" | "SELL" | "WAIT";
+  setup: string;
+  reason: string;
+  warning: string;
+  qualityScore: number;
+  analysis: string;
+  entry: number | null;
+  sl: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  tp3: number | null;
+  riskPercent: number;
+  trend: string;
+  rsi: number;
+  atr: number;
+  adx: number;
+  buyScore: number;
+  sellScore: number;
+  marketStructure: string;
+  htfTrend: string;
+  overextended: boolean;
+  earlyWarning: boolean;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  takeProfit3: number | null;
+  pair: string;
+  symbol: string;
+  timeframe: string;
+  confirmationTimeframe: string;
+  currentPrice: number;
+  spread: number;
+  spreadLimit: number;
+  spreadAllowed: boolean;
+  entryDeviation: number | null;
+  entryAllowed: boolean;
+  executionAllowed: boolean;
+  quoteTimestamp: number;
+  quoteAgeSeconds: number;
+  signalCandleTime: number;
+  provider: string;
+  fetchedAt: number;
+}
+
 const BOT_NAME = "PINJOLLI GOLD";
-const EDITION = "LIMITED EDITION PRO";
+const EDITION = "QUANTUM-INSPIRED PRO";
 const SYMBOL = "XAUUSD";
 
 const HISTORY_KEY = "signal_history";
 const SIGNAL_KEY = "last_discord_signal";
-
 const MAX_HISTORY = 50;
 const SIGNAL_MIN_SCORE = 70;
-
-// Execution protection
 const MAX_SPREAD = 0.75;
 const MAX_ENTRY_DEVIATION_ATR = 0.50;
-
-// Deduplication
-const SIGNAL_TTL = 2592000;
-const EARLY_TTL = 2592000;
+const TTL = 60 * 60 * 24 * 30;
 
 const INTERVALS: Record<string, string> = {
+  M1: "1m",
   M15: "15m",
   M30: "30m",
   H1: "1h",
@@ -46,856 +95,672 @@ function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store"
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "access-control-allow-origin": "*"
     }
   });
 }
 
-function timestamp(value: unknown): number {
-  if (typeof value === "number") {
-    return Math.floor(value > 1e12 ? value / 1000 : value);
-  }
-
-  const parsed = Date.parse(String(value));
-
-  return Number.isFinite(parsed)
-    ? Math.floor(parsed / 1000)
-    : NaN;
+function timestamp(): number {
+  return Math.floor(Date.now() / 1000);
 }
 
-function price(value: unknown): string {
-  const n = Number(value);
-
-  return Number.isFinite(n)
-    ? n.toFixed(2)
-    : "N/A";
+function roundNumber(value: number, digits = 3): number {
+  return Number(value.toFixed(digits));
 }
 
 function numberOrNull(value: unknown): number | null {
   const n = Number(value);
-
   return Number.isFinite(n) ? n : null;
 }
 
-async function biquote(endpoint: string): Promise<any> {
-  const response = await fetch(
-    `https://biquote.io/api/${endpoint}`,
-    {
-      headers: {
-        Accept: "application/json"
-      },
-      signal: AbortSignal.timeout(10000)
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(`Biquote HTTP ${response.status}`);
-  }
-
-  const data = await response.json() as any;
-
-  if (data.error) {
-    throw new Error(
-      data.message || data.error || "Gold data unavailable"
-    );
-  }
-
-  return data;
+function price(value: unknown): number | null {
+  const n = numberOrNull(value);
+  return n !== null && n > 0 ? n : null;
 }
 
-async function getQuote() {
-  const data = await biquote(
-    `${SYMBOL}?allowStale=false`
-  );
+async function biquote(endpoint: string): Promise<any> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
 
-  const currentPrice = Number(data.mid);
-  const spread = Number(data.spread);
-  const quoteTimestamp = timestamp(data.timestamp);
+  try {
+    const response = await fetch(
+      `https://biquote.io/api/${endpoint}`,
+      {
+        headers: { accept: "application/json" },
+        signal: controller.signal
+      }
+    );
 
-  if (
-    !Number.isFinite(currentPrice) ||
-    currentPrice <= 0 ||
-    !Number.isFinite(spread) ||
-    spread < 0 ||
-    !Number.isFinite(quoteTimestamp)
-  ) {
-    throw new Error("Invalid XAUUSD quote");
+    if (!response.ok) {
+      throw new Error(`Biquote HTTP ${response.status}`);
+    }
+
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function findNumber(
+  object: any,
+  keys: string[]
+): number | null {
+  if (!object || typeof object !== "object") return null;
+
+  for (const key of keys) {
+    const value = price(object[key]);
+    if (value !== null) return value;
   }
 
-  const quoteAgeSeconds = Number(data.quoteAgeSeconds);
+  for (const key of ["data", "quote", "result", "ticker"]) {
+    if (object[key] && typeof object[key] === "object") {
+      const found = findNumber(object[key], keys);
+      if (found !== null) return found;
+    }
+  }
 
-  if (
-    data.stale === true ||
-    (Number.isFinite(quoteAgeSeconds) &&
-      quoteAgeSeconds > 120)
-  ) {
-    throw new Error("Gold quote is stale");
+  return null;
+}
+
+function findTimestamp(object: any): number {
+  const raw =
+    object?.timestamp ??
+    object?.time ??
+    object?.updatedAt ??
+    object?.quoteTimestamp ??
+    object?.data?.timestamp ??
+    object?.data?.time;
+
+  if (typeof raw === "string") {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) {
+      return Math.floor(parsed / 1000);
+    }
+  }
+
+  const numeric = numberOrNull(raw);
+  if (numeric !== null) {
+    return Math.floor(numeric > 1e12 ? numeric / 1000 : numeric);
+  }
+
+  return timestamp();
+}
+
+async function getQuote(): Promise<Quote> {
+  const data = await biquote("XAUUSD");
+
+  const bid = findNumber(data, ["bid", "buy", "bidPrice"]);
+  const ask = findNumber(data, ["ask", "sell", "askPrice"]);
+  const directPrice = findNumber(
+    data,
+    ["mid", "price", "last", "close", "rate", "value"]
+  );
+
+  const mid =
+    bid !== null && ask !== null
+      ? (bid + ask) / 2
+      : directPrice;
+
+  if (mid === null) {
+    throw new Error("Biquote did not return a valid market price.");
+  }
+
+  const spread =
+    bid !== null && ask !== null
+      ? Math.abs(ask - bid)
+      : numberOrNull(data?.spread) ?? 0;
+
+  const quoteTime = findTimestamp(data);
+  const ageSeconds = Math.max(0, timestamp() - quoteTime);
+
+  if (ageSeconds > 90) {
+    throw new Error(`Stale quote: ${ageSeconds} seconds old.`);
   }
 
   return {
-    pair: "XAU/USD",
-    symbol: SYMBOL,
-    price: currentPrice,
+    mid,
+    bid,
+    ask,
     spread,
-    timestamp: quoteTimestamp,
-    stale: false,
-    quoteAgeSeconds: Number.isFinite(quoteAgeSeconds)
-      ? quoteAgeSeconds
-      : null,
-    provider: "Biquote"
+    timestamp: quoteTime,
+    ageSeconds
   };
 }
 
-async function getCandles(tf: string): Promise<C[]> {
+async function getCandles(
+  tf: string,
+  includeOpen = false
+): Promise<C[]> {
   const interval = INTERVALS[tf];
 
   if (!interval) {
-    throw new Error("Invalid timeframe");
+    throw new Error(`Unsupported timeframe: ${tf}`);
   }
 
   const data = await biquote(
-    `${SYMBOL}/ohlc?interval=${interval}&limit=500`
+    `XAUUSD/ohlc?interval=${interval}&limit=500`
   );
 
-  if (!Array.isArray(data.bars)) {
-    throw new Error("Gold candles unavailable");
+  if (!Array.isArray(data?.bars)) {
+    throw new Error(`No OHLC bars returned for ${tf}.`);
   }
 
   const candles: C[] = data.bars
-    .filter((item: any) => item.isOpen !== true)
-    .map((item: any) => ({
-      t: timestamp(item.openTime),
-      o: Number(item.open),
-      h: Number(item.high),
-      l: Number(item.low),
-      c: Number(item.close)
-    }))
-    .filter((c: C) =>
-      Number.isFinite(c.t) &&
-      Number.isFinite(c.o) &&
-      Number.isFinite(c.h) &&
-      Number.isFinite(c.l) &&
-      Number.isFinite(c.c) &&
-      c.h >= c.l &&
-      c.h >= Math.max(c.o, c.c) &&
-      c.l <= Math.min(c.o, c.c)
-    )
+    .filter((bar: any) => includeOpen || bar.isOpen !== true)
+    .map((bar: any): C | null => {
+      const time = Date.parse(bar.openTime);
+
+      const o = price(bar.open);
+      const h = price(bar.high);
+      const l = price(bar.low);
+      const c = price(bar.close);
+
+      if (
+        !Number.isFinite(time) ||
+        o === null ||
+        h === null ||
+        l === null ||
+        c === null ||
+        h < l
+      ) {
+        return null;
+      }
+
+      return {
+        t: time,
+        o,
+        h,
+        l,
+        c
+      };
+    })
+    .filter((c: C | null): c is C => c !== null)
     .sort((a: C, b: C) => a.t - b.t);
 
-  const unique: C[] = [];
-
-  for (const candle of candles) {
-    if (
-      unique.length === 0 ||
-      candle.t > unique[unique.length - 1].t
-    ) {
-      unique.push(candle);
-    }
-  }
+  const unique = candles.filter(
+    (candle, index, array) =>
+      index === 0 || candle.t !== array[index - 1].t
+  );
 
   if (unique.length < 60) {
-    throw new Error("Insufficient Gold candles");
+    throw new Error(
+      `Not enough closed ${tf} candles: ${unique.length}.`
+    );
   }
 
   return unique;
 }
 
-async function buildSignal(tf: string) {
+function emptyTrade(
+  reason: string,
+  quote: Quote,
+  tf: string
+): TradeSignal {
+  return {
+    signal: "WAIT",
+    setup: "NONE",
+    reason,
+    warning: "No confirmed trade. Protect capital and wait.",
+    qualityScore: 0,
+    analysis: reason,
+    entry: null,
+    sl: null,
+    tp1: null,
+    tp2: null,
+    tp3: null,
+    riskPercent: 0.5,
+    trend: "UNKNOWN",
+    rsi: 50,
+    atr: 0,
+    adx: 0,
+    buyScore: 0,
+    sellScore: 0,
+    marketStructure: "UNKNOWN",
+    htfTrend: "UNKNOWN",
+    overextended: false,
+    earlyWarning: false,
+    stopLoss: null,
+    takeProfit1: null,
+    takeProfit2: null,
+    takeProfit3: null,
+    pair: "XAU/USD",
+    symbol: SYMBOL,
+    timeframe: tf,
+    confirmationTimeframe: HTF[tf] ?? "H1",
+    currentPrice: quote.mid,
+    spread: quote.spread,
+    spreadLimit: MAX_SPREAD,
+    spreadAllowed: quote.spread <= MAX_SPREAD,
+    entryDeviation: null,
+    entryAllowed: false,
+    executionAllowed: false,
+    quoteTimestamp: quote.timestamp,
+    quoteAgeSeconds: quote.ageSeconds,
+    signalCandleTime: 0,
+    provider: "Biquote",
+    fetchedAt: timestamp()
+  };
+}
+
+async function buildSignal(tf: string): Promise<TradeSignal> {
   const higherTf = HTF[tf];
 
-  if (!higherTf || !INTERVALS[higherTf]) {
-    throw new Error("Invalid confirmation timeframe");
+  if (!higherTf) {
+    throw new Error(`No higher timeframe configured for ${tf}.`);
   }
 
-  const [candles, higherCandles, quote] =
-    await Promise.all([
-      getCandles(tf),
-      getCandles(higherTf),
-      getQuote()
-    ]);
+  const [candles, higherCandles, quote] = await Promise.all([
+    getCandles(tf),
+    getCandles(higherTf),
+    getQuote()
+  ]);
 
-  const raw: any = evaluate(
-    candles,
-    higherCandles,
-    tf
-  );
-
-  const a = raw.analysis || {};
-  const entry = numberOrNull(raw.entry);
-  const atrValue = numberOrNull(a.atr);
-
-  const spreadLimit =
-    atrValue !== null && atrValue > 0
-      ? Math.max(
-          0.25,
-          Math.min(MAX_SPREAD, atrValue * 0.20)
-        )
-      : MAX_SPREAD;
-
-  const spreadAllowed =
-    quote.spread <= spreadLimit;
+  const raw = evaluate(candles, higherCandles, tf);
+  const spreadAllowed = quote.spread <= MAX_SPREAD;
 
   const entryDeviation =
-    entry !== null
-      ? Math.abs(quote.price - entry)
+    raw.entry !== null
+      ? Math.abs(quote.mid - raw.entry)
       : null;
 
-  const entryAllowed =
-    entry !== null &&
-    atrValue !== null &&
-    atrValue > 0 &&
+  const deviationAllowed =
     entryDeviation !== null &&
-    entryDeviation <= atrValue * MAX_ENTRY_DEVIATION_ATR;
+    raw.atr > 0 &&
+    entryDeviation <= raw.atr * MAX_ENTRY_DEVIATION_ATR;
+
+  const validDirection =
+    raw.signal === "BUY" || raw.signal === "SELL";
 
   const executionAllowed =
-    spreadAllowed && entryAllowed;
+    validDirection &&
+    raw.qualityScore >= SIGNAL_MIN_SCORE &&
+    spreadAllowed &&
+    deviationAllowed;
 
-  const analysisText = [
-    `Market structure: ${a.marketStructure || "N/A"}`,
-    `HTF trend: ${a.htfTrend || "N/A"}`,
-    `BUY score: ${a.buyScore ?? 0}`,
-    `SELL score: ${a.sellScore ?? 0}`,
-    `ADX: ${a.adx ?? "N/A"}`,
-    `RSI: ${a.rsi ?? "N/A"}`,
-    `ATR: ${a.atr ?? "N/A"}`,
-    `Volatility: ${a.volatility || "N/A"}`,
-    `Spread check: ${spreadAllowed ? "PASS" : "REJECT"}`,
-    `Entry deviation: ${entryAllowed ? "PASS" : "REJECT"}`,
-    `Reason: ${raw.reason || "No additional information"}`
-  ].join("\n");
+  let signal: "BUY" | "SELL" | "WAIT" =
+    executionAllowed ? raw.signal : "WAIT";
+
+  let reason = raw.reason;
+
+  if (validDirection && !spreadAllowed) {
+    reason = "Spread exceeds the permitted limit.";
+  } else if (validDirection && !deviationAllowed) {
+    reason = "Entry price moved too far from the setup.";
+  } else if (validDirection && raw.qualityScore < SIGNAL_MIN_SCORE) {
+    reason = "Signal quality is below the required threshold.";
+  }
+
+  const entry = signal === "WAIT" ? null : raw.entry;
+  const sl = signal === "WAIT" ? null : raw.sl;
+  const tp1 = signal === "WAIT" ? null : raw.tp1;
+  const tp2 = signal === "WAIT" ? null : raw.tp2;
+  const tp3 = signal === "WAIT" ? null : raw.tp3;
 
   return {
     ...raw,
-
-    // Engine to Discord compatibility
-    stopLoss: raw.sl ?? null,
-    takeProfit1: raw.tp1 ?? null,
-    takeProfit2: raw.tp2 ?? null,
-    takeProfit3: raw.tp3 ?? null,
-
-    // Analysis information
-    trend: a.marketStructure || "N/A",
-    rsi: a.rsi ?? null,
-    atr: a.atr ?? null,
-    analysis: analysisText,
-
-    // Execution checks
-    spreadLimit: roundNumber(spreadLimit),
-    spreadAllowed,
-    entryAllowed,
-    executionAllowed,
-    entryDeviation: entryDeviation === null
-      ? null
-      : roundNumber(entryDeviation),
-
+    signal,
+    reason,
+    warning:
+      signal === "WAIT"
+        ? "No confirmed trade. Protect capital and wait."
+        : "Manage risk. Trade outcome is not guaranteed.",
+    entry,
+    sl,
+    tp1,
+    tp2,
+    tp3,
+    stopLoss: sl,
+    takeProfit1: tp1,
+    takeProfit2: tp2,
+    takeProfit3: tp3,
     pair: "XAU/USD",
     symbol: SYMBOL,
     timeframe: tf,
     confirmationTimeframe: higherTf,
-
-    currentPrice: quote.price,
+    currentPrice: quote.mid,
     spread: quote.spread,
+    spreadLimit: MAX_SPREAD,
+    spreadAllowed,
+    entryDeviation,
+    entryAllowed: executionAllowed,
+    executionAllowed,
     quoteTimestamp: quote.timestamp,
-    quoteAgeSeconds: quote.quoteAgeSeconds,
-
-    signalCandleTime: candles[candles.length - 1].t,
+    quoteAgeSeconds: quote.ageSeconds,
+    signalCandleTime: Math.floor(
+      candles[candles.length - 1].t / 1000
+    ),
     provider: "Biquote",
-    fetchedAt: Math.floor(Date.now() / 1000)
+    fetchedAt: timestamp()
   };
 }
 
-function roundNumber(value: number): number {
-  return Number(value.toFixed(2));
+async function buildEarlyAnalysis(): Promise<any> {
+  const [m1, m15, quote] = await Promise.all([
+    getCandles("M1"),
+    getCandles("M15"),
+    getQuote()
+  ]);
+
+  const result = evaluate(m1, m15, "M1");
+
+  return {
+    ...result,
+    timeframe: "M1",
+    currentPrice: quote.mid,
+    quoteTimestamp: quote.timestamp,
+    quoteAgeSeconds: quote.ageSeconds,
+    signalCandleTime: Math.floor(
+      m1[m1.length - 1].t / 1000
+    )
+  };
 }
 
-function validTrade(result: any): boolean {
-  const signal = String(result.signal).toUpperCase();
-
-  const entry = Number(result.entry);
-  const sl = Number(result.stopLoss);
-  const tp1 = Number(result.takeProfit1);
-  const tp2 = Number(result.takeProfit2);
-  const tp3 = Number(result.takeProfit3);
-  const score = Number(result.qualityScore);
-
-  if (
-    ![entry, sl, tp1, tp2, tp3, score].every(
-      Number.isFinite
-    ) ||
-    entry <= 0 ||
-    score < SIGNAL_MIN_SCORE ||
-    result.executionAllowed !== true
-  ) {
-    return false;
-  }
-
-  const risk = Math.abs(entry - sl);
-  const reward = Math.abs(tp1 - entry);
-
-  if (risk <= 0 || reward < risk * 0.95) {
-    return false;
-  }
-
-  if (signal === "BUY") {
-    return (
-      sl < entry &&
-      tp1 > entry &&
-      tp2 > tp1 &&
-      tp3 > tp2
-    );
-  }
-
-  if (signal === "SELL") {
-    return (
-      sl > entry &&
-      tp1 < entry &&
-      tp2 < tp1 &&
-      tp3 < tp2
-    );
-  }
-
-  return false;
-}
-
-async function getHistory(
-  env: Env
-): Promise<any[]> {
-  const stored = await env.SIGNAL_KV.get(HISTORY_KEY);
-
-  if (!stored) return [];
-
+async function getHistory(env: Env): Promise<any[]> {
   try {
-    const parsed = JSON.parse(stored);
-
-    return Array.isArray(parsed)
-      ? parsed.slice(0, MAX_HISTORY)
-      : [];
+    const value = await env.SIGNAL_KV.get(HISTORY_KEY);
+    return value ? JSON.parse(value) : [];
   } catch {
-    console.error("Signal history parsing error");
     return [];
   }
 }
 
+async function saveHistory(
+  env: Env,
+  signal: TradeSignal
+): Promise<void> {
+  const history = await getHistory(env);
+
+  history.unshift({
+    ...signal,
+    recordedAt: timestamp()
+  });
+
+  await env.SIGNAL_KV.put(
+    HISTORY_KEY,
+    JSON.stringify(history.slice(0, MAX_HISTORY)),
+    { expirationTtl: TTL }
+  );
+}
+
 async function discordPost(
   env: Env,
-  payload: unknown
+  content: string
 ): Promise<void> {
-  const response = await fetch(
-    env.DISCORD_WEBHOOK_URL,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000)
-    }
-  );
+  if (!env.DISCORD_WEBHOOK_URL) {
+    throw new Error("Discord webhook is not configured.");
+  }
+
+  const response = await fetch(env.DISCORD_WEBHOOK_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      username: BOT_NAME,
+      content,
+      allowed_mentions: { parse: [] }
+    })
+  });
 
   if (!response.ok) {
-    const errorBody = await response.text();
-
-    throw new Error(
-      `Discord HTTP ${response.status}: ${errorBody.slice(0, 300)}`
-    );
+    throw new Error(`Discord HTTP ${response.status}`);
   }
 }
 
 async function sendEarlyWarning(
   env: Env,
-  result: any
+  early: any
 ): Promise<void> {
-  const setup = String(
-    result.setup || ""
-  ).toUpperCase();
+  const potential =
+    early.setup === "POTENTIAL BUY" ||
+    early.setup === "POTENTIAL SELL";
 
-  const isBuy = setup === "POTENTIAL BUY";
-  const isSell = setup === "POTENTIAL SELL";
+  if (!potential) return;
 
-  if (!isBuy && !isSell) return;
+  const key =
+    `early_${early.timeframe}_${early.setup}_` +
+    early.signalCandleTime;
 
-  const payload = {
-    username: BOT_NAME,
-    embeds: [{
-      title: `${isBuy ? "🟡" : "🟠"} EARLY WARNING | ${setup}`,
-      description:
-        `**${EDITION}**\n` +
-        "A potential Gold setup is developing.\n\n" +
-        "**NOT AN ENTRY SIGNAL.**\n" +
-        "Wait for full confirmation before considering a trade.",
-      color: isBuy ? 16763904 : 16744448,
-      fields: [
-        {
-          name: "Symbol",
-          value: "XAU/USD",
-          inline: true
-        },
-        {
-          name: "Timeframe",
-          value: String(result.timeframe),
-          inline: true
-        },
-        {
-          name: "Direction",
-          value: setup,
-          inline: true
-        },
-        {
-          name: "Quality",
-          value: `${Number(result.qualityScore) || 0}/100`,
-          inline: true
-        },
-        {
-          name: "Current Price",
-          value: price(result.currentPrice),
-          inline: true
-        },
-        {
-          name: "Spread",
-          value: price(result.spread),
-          inline: true
-        },
-        {
-          name: "Trend",
-          value: String(result.trend || "N/A"),
-          inline: true
-        },
-        {
-          name: "RSI",
-          value: price(result.rsi),
-          inline: true
-        },
-        {
-          name: "ATR",
-          value: price(result.atr),
-          inline: true
-        },
-        {
-          name: "Analysis",
-          value: String(result.analysis || result.reason || "No details")
-            .slice(0, 1000),
-          inline: false
-        }
-      ],
-      footer: {
-        text: `${BOT_NAME} • EARLY WARNING • Manual MT5`
-      },
-      timestamp: new Date().toISOString()
-    }]
-  };
+  if (await env.SIGNAL_KV.get(key)) return;
 
-  await discordPost(env, payload);
+  const message = [
+    `⚠️ **${BOT_NAME} – EARLY WARNING**`,
+    `**${early.setup}**`,
+    `Symbol: ${SYMBOL}`,
+    `Timeframe: M1`,
+    `Price: ${early.currentPrice}`,
+    `BUY score: ${early.buyScore}`,
+    `SELL score: ${early.sellScore}`,
+    `Reason: ${early.reason}`,
+    "",
+    "This is an early warning, NOT an entry signal.",
+    "Waiting for M15 confirmation."
+  ].join("\n");
+
+  await discordPost(env, message);
+
+  await env.SIGNAL_KV.put(key, "sent", {
+    expirationTtl: TTL
+  });
+}
+
+function validTrade(signal: TradeSignal): boolean {
+  if (
+    signal.signal !== "BUY" &&
+    signal.signal !== "SELL"
+  ) {
+    return false;
+  }
+
+  if (
+    signal.qualityScore < SIGNAL_MIN_SCORE ||
+    !signal.executionAllowed ||
+    signal.entry === null ||
+    signal.stopLoss === null ||
+    signal.takeProfit1 === null ||
+    signal.takeProfit2 === null ||
+    signal.takeProfit3 === null
+  ) {
+    return false;
+  }
+
+  const entry = signal.entry;
+  const sl = signal.stopLoss;
+  const tp1 = signal.takeProfit1;
+  const tp2 = signal.takeProfit2;
+  const tp3 = signal.takeProfit3;
+
+  if (signal.signal === "BUY") {
+    return sl < entry && tp1 > entry && tp2 > tp1 && tp3 > tp2;
+  }
+
+  return sl > entry && tp1 < entry && tp2 < tp1 && tp3 < tp2;
 }
 
 async function sendConfirmedSignal(
   env: Env,
-  result: any
+  signal: TradeSignal
 ): Promise<void> {
-  const signal = String(result.signal).toUpperCase();
-  const isBuy = signal === "BUY";
+  if (!validTrade(signal)) return;
 
-  const payload = {
-    username: BOT_NAME,
-    embeds: [{
-      title: `${isBuy ? "🟢" : "🔴"} CONFIRMED ${signal} | XAUUSD`,
-      description:
-        `**${EDITION}**\n` +
-        "The configured confirmation filters passed.\n" +
-        "Manual MT5 execution only. Risk is not eliminated.",
-      color: isBuy ? 3066993 : 15158332,
-      fields: [
-        {
-          name: "Timeframe",
-          value: String(result.timeframe),
-          inline: true
-        },
-        {
-          name: "Confirmation",
-          value: String(result.confirmationTimeframe),
-          inline: true
-        },
-        {
-          name: "Quality",
-          value: `${result.qualityScore}/100`,
-          inline: true
-        },
-        {
-          name: "Entry",
-          value: price(result.entry),
-          inline: true
-        },
-        {
-          name: "Stop Loss",
-          value: price(result.stopLoss),
-          inline: true
-        },
-        {
-          name: "TP1",
-          value: price(result.takeProfit1),
-          inline: true
-        },
-        {
-          name: "TP2",
-          value: price(result.takeProfit2),
-          inline: true
-        },
-        {
-          name: "TP3",
-          value: price(result.takeProfit3),
-          inline: true
-        },
-        {
-          name: "Current Price",
-          value: price(result.currentPrice),
-          inline: true
-        },
-        {
-          name: "Spread",
-          value: price(result.spread),
-          inline: true
-        },
-        {
-          name: "Trend",
-          value: String(result.trend || "N/A"),
-          inline: true
-        },
-        {
-          name: "RSI",
-          value: price(result.rsi),
-          inline: true
-        },
-        {
-          name: "ATR",
-          value: price(result.atr),
-          inline: true
-        },
-        {
-          name: "Execution Check",
-          value: "PASS",
-          inline: true
-        },
-        {
-          name: "Analysis",
-          value: String(result.analysis || result.reason || "Filters passed.")
-            .slice(0, 1000),
-          inline: false
-        }
-      ],
-      footer: {
-        text: `${BOT_NAME} • ${EDITION} • Manual MT5`
-      },
-      timestamp: new Date().toISOString()
-    }]
-  };
+  const key =
+    `confirmed_${signal.timeframe}_` +
+    signal.signalCandleTime;
 
-  await discordPost(env, payload);
+  if (await env.SIGNAL_KV.get(key)) return;
+
+  const message = [
+    `🚨 **${BOT_NAME} – ${EDITION}**`,
+    "",
+    `**${signal.signal} ${SYMBOL}**`,
+    `Timeframe: ${signal.timeframe}`,
+    `HTF confirmation: ${signal.confirmationTimeframe}`,
+    `Quality score: ${signal.qualityScore}/100`,
+    "",
+    `Entry: ${signal.entry}`,
+    `Stop Loss: ${signal.stopLoss}`,
+    `TP1: ${signal.takeProfit1}`,
+    `TP2: ${signal.takeProfit2}`,
+    `TP3: ${signal.takeProfit3}`,
+    "",
+    `RSI: ${signal.rsi}`,
+    `ADX: ${signal.adx}`,
+    `ATR: ${signal.atr}`,
+    `Spread: ${signal.spread}`,
+    `Trend: ${signal.trend}`,
+    "",
+    "Risk management is essential. No guaranteed profit."
+  ].join("\n");
+
+  await discordPost(env, message);
+
+  await env.SIGNAL_KV.put(key, "sent", {
+    expirationTtl: TTL
+  });
+
+  await env.SIGNAL_KV.put(
+    SIGNAL_KEY,
+    JSON.stringify(signal),
+    { expirationTtl: TTL }
+  );
+
+  await saveHistory(env, signal);
 }
 
-async function postNewDiscordSignal(
-  env: Env
-): Promise<void> {
-  if (discordBusy) {
-    console.log("Previous Discord execution still running");
-    return;
-  }
-
+async function scheduledAnalysis(env: Env): Promise<void> {
+  if (discordBusy) return;
   discordBusy = true;
 
   try {
-    if (!env.DISCORD_WEBHOOK_URL) {
-      throw new Error("DISCORD_WEBHOOK_URL missing");
-    }
+    const early = await buildEarlyAnalysis();
+    await sendEarlyWarning(env, early);
 
-    if (!env.SIGNAL_KV) {
-      throw new Error("SIGNAL_KV binding missing");
-    }
-
-    const result = await buildSignal("M15");
-
-    const signal = String(
-      result.signal
-    ).toUpperCase();
-
-    const setup = String(
-      result.setup || ""
-    ).toUpperCase();
-
-    const candleTime = Number(
-      result.signalCandleTime
-    );
-
-    if (
-      !Number.isFinite(candleTime) ||
-      candleTime <= 0
-    ) {
-      throw new Error("Invalid signal candle timestamp");
-    }
-
-    console.log(
-      "PINJOLLI GOLD:",
-      signal,
-      setup,
-      result.qualityScore
-    );
-
-    // EARLY WARNING
-    const isPotential =
-      setup === "POTENTIAL BUY" ||
-      setup === "POTENTIAL SELL";
-
-    if (isPotential) {
-      const earlyKey =
-        `early_sent:M15:${candleTime}:${setup.replace(/\s+/g, "_")}`;
-
-      const earlyAlreadySent =
-        await env.SIGNAL_KV.get(earlyKey);
-
-      if (earlyAlreadySent !== "sent") {
-        await sendEarlyWarning(env, result);
-
-        await env.SIGNAL_KV.put(
-          earlyKey,
-          "sent",
-          { expirationTtl: EARLY_TTL }
-        );
-
-        console.log(
-          "Early warning delivered:",
-          setup
-        );
-      }
-    }
-
-    // CONFIRMED SIGNAL
-    if (
-      signal !== "BUY" &&
-      signal !== "SELL"
-    ) {
-      console.log("WAIT: no confirmed setup");
-      return;
-    }
-
-    if (!validTrade(result)) {
-      console.log(
-        "Trade rejected:",
-        {
-          quality: result.qualityScore,
-          spreadAllowed: result.spreadAllowed,
-          entryAllowed: result.entryAllowed
-        }
-      );
-      return;
-    }
-
-    const candleKey =
-      `discord_sent:M15:${candleTime}`;
-
-    const alreadySent =
-      await env.SIGNAL_KV.get(candleKey);
-
-    if (alreadySent === "sent") {
-      console.log(
-        "Confirmed signal already sent for this candle"
-      );
-      return;
-    }
-
-    await sendConfirmedSignal(env, result);
-
-    const history = await getHistory(env);
-
-    const record = {
-      signal,
-      symbol: SYMBOL,
-      timeframe: "M15",
-      confirmationTimeframe: "H1",
-      entry: Number(result.entry),
-      stopLoss: Number(result.stopLoss),
-      takeProfit1: Number(result.takeProfit1),
-      takeProfit2: Number(result.takeProfit2),
-      takeProfit3: Number(result.takeProfit3),
-      qualityScore: Number(result.qualityScore),
-      trend: result.trend,
-      rsi: result.rsi,
-      atr: result.atr,
-      spread: result.spread,
-      candleTime,
-      sentAt: Math.floor(Date.now() / 1000)
-    };
-
-    history.unshift(record);
-
-    const signature = [
-      signal,
-      candleTime,
-      result.entry,
-      result.stopLoss
-    ].join("|");
-
-    await Promise.all([
-      env.SIGNAL_KV.put(
-        candleKey,
-        "sent",
-        { expirationTtl: SIGNAL_TTL }
-      ),
-      env.SIGNAL_KV.put(
-        SIGNAL_KEY,
-        signature
-      ),
-      env.SIGNAL_KV.put(
-        HISTORY_KEY,
-        JSON.stringify(
-          history.slice(0, MAX_HISTORY)
-        )
-      )
-    ]);
-
-    console.log(
-      "PINJOLLI confirmed signal delivered:",
-      signal
-    );
-
+    const confirmed = await buildSignal("M15");
+    await sendConfirmedSignal(env, confirmed);
   } finally {
     discordBusy = false;
   }
 }
 
 export default {
-  async fetch(
-    request: Request,
-    env: Env
-  ): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    if (!path.startsWith("/api/")) {
-      return env.ASSETS.fetch(request);
-    }
-
-    if (request.method !== "GET") {
-      return json(
-        { error: "Method not allowed" },
-        405
-      );
-    }
-
     try {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          headers: {
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, OPTIONS",
+            "access-control-allow-headers": "Content-Type"
+          }
+        });
+      }
+
       if (path === "/api/health") {
+        let kv = false;
+
+        try {
+          await env.SIGNAL_KV.put("health_check", "ok", {
+            expirationTtl: 60
+          });
+          kv = (await env.SIGNAL_KV.get("health_check")) === "ok";
+        } catch {
+          kv = false;
+        }
+
         return json({
           status: "online",
           bot: BOT_NAME,
           edition: EDITION,
           symbol: SYMBOL,
-          provider: "Biquote",
-          mode: "MANUAL MT5",
           discord: Boolean(env.DISCORD_WEBHOOK_URL),
-          kv: Boolean(env.SIGNAL_KV),
-          engine: "PINJOLLI GOLD",
-          timeframes: Object.keys(INTERVALS)
+          kv,
+          engine: "Quantum-Inspired Quantitative Engine",
+          timeframes: ["M1", "M15", "H1"],
+          mode: "MANUAL SIGNALS ONLY",
+          time: new Date().toISOString()
         });
       }
 
       if (path === "/api/quote") {
-        return json(await getQuote());
+        const quote = await getQuote();
+        return json({
+          symbol: SYMBOL,
+          ...quote,
+          provider: "Biquote"
+        });
       }
 
       if (path === "/api/candles") {
-        const tf =
-          url.searchParams.get("tf") || "M15";
-
-        if (!INTERVALS[tf]) {
-          return json(
-            { error: "Invalid timeframe" },
-            400
-          );
-        }
+        const tf = (url.searchParams.get("tf") || "M15").toUpperCase();
+        const candles = await getCandles(tf);
 
         return json({
           symbol: SYMBOL,
           timeframe: tf,
-          candles: await getCandles(tf)
+          count: candles.length,
+          candles,
+          provider: "Biquote"
         });
       }
 
       if (path === "/api/signal") {
-        const tf =
-          url.searchParams.get("tf") || "M15";
+        const tf = (url.searchParams.get("tf") || "M15").toUpperCase();
 
         if (!INTERVALS[tf]) {
-          return json(
-            { error: "Invalid timeframe" },
-            400
-          );
+          return json({ error: "Unsupported timeframe." }, 400);
         }
 
-        return json(
-          await buildSignal(tf)
-        );
+        const signal = await buildSignal(tf);
+        return json(signal);
+      }
+
+      if (path === "/api/early") {
+        const early = await buildEarlyAnalysis();
+        return json(early);
       }
 
       if (path === "/api/history") {
-        if (!env.SIGNAL_KV) {
-          return json(
-            { error: "KV unavailable" },
-            503
-          );
-        }
-
-        const history = await getHistory(env);
-
         return json({
-          bot: BOT_NAME,
-          edition: EDITION,
           symbol: SYMBOL,
-          total: history.length,
-          signals: history
+          history: await getHistory(env)
         });
       }
 
-      return json(
-        { error: "API route not found" },
-        404
-      );
-
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unknown server error";
-
-      console.error(
-        "PINJOLLI API error:",
-        message
-      );
+      if (path === "/" || path === "/index.html") {
+        return env.ASSETS.fetch(request);
+      }
 
       return json({
+        error: "Not found",
+        endpoints: [
+          "/api/health",
+          "/api/quote",
+          "/api/candles?tf=M1",
+          "/api/signal?tf=M15",
+          "/api/early",
+          "/api/history"
+        ]
+      }, 404);
+    } catch (error) {
+      return json({
         status: "error",
-        signal: "WAIT",
-        error: message,
-        symbol: SYMBOL
-      }, 502);
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unknown worker error",
+        time: new Date().toISOString()
+      }, 500);
     }
   },
 
   async scheduled(
     _controller: unknown,
     env: Env,
-    ctx: {
-      waitUntil(
-        promise: Promise<unknown>
-      ): void;
-    }
-  ) {
-    ctx.waitUntil(
-      postNewDiscordSignal(env).catch(error => {
-        console.error(
-          "PINJOLLI CRON ERROR:",
-          error instanceof Error
-            ? error.message
-            : error
-        );
-      })
-    );
+    ctx: { waitUntil(promise: Promise<unknown>): void }
+  ): Promise<void> {
+    ctx.waitUntil(scheduledAnalysis(env));
   }
 };
