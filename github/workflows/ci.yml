@@ -1,29 +1,30 @@
 
-name: ELITEPIPS PRO - Code Check
+name: ELITEPIPS PRO - Professional Code Check
 
 on:
   push:
-    branches:
-      - main
   pull_request:
-    branches:
-      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  typescript-check:
+  quality-check:
+    name: TypeScript Quality Check
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Install dependencies
+      - name: Install Dependencies
         run: npm install
 
-      - name: Check TypeScript
+      - name: TypeScript Validation
         run: npm run check
