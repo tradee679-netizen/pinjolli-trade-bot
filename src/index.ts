@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS PRO
- * MAIN WORKER
+ * MAIN WORKER - PREMIUM API
  * XAUUSD ULTRA SELECTIVE
  */
 
@@ -29,9 +29,18 @@ const CONFIG = {
 
 type JsonObject = Record<string, any>;
 
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data, null, 2), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
 function getArray(data: any): any[] {
   if (Array.isArray(data)) return data;
-
   if (!data || typeof data !== "object") return [];
 
   for (const key of ["candles", "ohlc", "data", "result", "items"]) {
@@ -69,9 +78,7 @@ function parseCandles(data: any): Candle[] {
 
 async function fetchJSON(url: string): Promise<any> {
   const response = await fetch(url, {
-    headers: {
-      Accept: "application/json"
-    },
+    headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(15000)
   });
 
@@ -90,8 +97,7 @@ async function getCandles(
     `${base}/${CONFIG.SYMBOL}/ohlc` +
     `?interval=${encodeURIComponent(interval)}&limit=500`;
 
-  const data = await fetchJSON(url);
-  const candles = parseCandles(data);
+  const candles = parseCandles(await fetchJSON(url));
 
   if (candles.length < 220) {
     throw new Error(
@@ -130,10 +136,30 @@ async function getSpread(base: string): Promise<number> {
   throw new Error("SPREAD DATA UNAVAILABLE");
 }
 
-async function dailyCount(env: Env, day: string): Promise<number> {
+async function dailyCount(
+  env: Env,
+  day: string
+): Promise<number> {
   const value = await env.SIGNAL_KV.get(`elite:daily:${day}`);
+  const count = value === null ? 0 : Number(value);
 
-  return value ? Number(value) : 0;
+  return Number.isFinite(count) ? count : 0;
+}
+
+async function saveLatest(
+  env: Env,
+  data: Record<string, unknown>
+): Promise<void> {
+  await env.SIGNAL_KV.put(
+    "elite:latest",
+    JSON.stringify({
+      bot: "ELITEPIPS BOT PREMIUM",
+      symbol: CONFIG.SYMBOL,
+      updatedAt: new Date().toISOString(),
+      ...data
+    }),
+    { expirationTtl: CONFIG.SIGNAL_TTL }
+  );
 }
 
 async function runEngine(env: Env) {
@@ -146,10 +172,13 @@ async function runEngine(env: Env) {
   const count = await dailyCount(env, day);
 
   if (count >= CONFIG.DAILY_LIMIT) {
-    return {
+    const result = {
       status: "WAIT",
       reason: "DAILY SIGNAL LIMIT REACHED"
     };
+
+    await saveLatest(env, result);
+    return result;
   }
 
   const [h1, m15, m5, spread] = await Promise.all([
@@ -168,32 +197,41 @@ async function runEngine(env: Env) {
   });
 
   if (result.status !== "SIGNAL" || !result.signal) {
+    await saveLatest(env, {
+      status: "WAIT",
+      reason: result.reason ?? "NO VALID SETUP"
+    });
+
     return result;
   }
 
   const signal = result.signal;
 
-  // One signal per direction and M5 candle.
   const signalKey =
     `elite:signal:${signal.direction}:${m5[m5.length - 1].time}`;
 
   const alreadySent = await env.SIGNAL_KV.get(signalKey);
 
   if (alreadySent) {
-    return {
+    const duplicate = {
       status: "WAIT",
       reason: "DUPLICATE SIGNAL BLOCKED"
     };
+
+    await saveLatest(env, duplicate);
+    return duplicate;
   }
 
-  // Recheck the daily limit immediately before sending.
   const currentCount = await dailyCount(env, day);
 
   if (currentCount >= CONFIG.DAILY_LIMIT) {
-    return {
+    const limit = {
       status: "WAIT",
       reason: "DAILY LIMIT REACHED"
     };
+
+    await saveLatest(env, limit);
+    return limit;
   }
 
   const discord = await sendDiscordSignal(
@@ -223,20 +261,64 @@ async function runEngine(env: Env) {
     { expirationTtl: CONFIG.SIGNAL_TTL }
   );
 
-  return {
+  const response = {
     status: "SIGNAL_SENT",
     signal
   };
+
+  await saveLatest(env, response);
+
+  return response;
 }
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data, null, 2), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store"
-    }
+async function getLatest(env: Env) {
+  const value = await env.SIGNAL_KV.get("elite:latest");
+
+  if (!value) {
+    return {
+      status: "WAIT",
+      reason: "WAITING FOR FIRST ENGINE ANALYSIS",
+      bot: "ELITEPIPS BOT PREMIUM",
+      symbol: CONFIG.SYMBOL
+    };
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch {
+    return {
+      status: "WAIT",
+      reason: "LATEST DATA INVALID"
+    };
+  }
+}
+
+async function getHistory(env: Env) {
+  const result = await env.SIGNAL_KV.list({
+    prefix: "elite:history:",
+    limit: 50
   });
+
+  const history = await Promise.all(
+    result.keys.map(async item => {
+      const value = await env.SIGNAL_KV.get(item.name);
+
+      if (!value) return null;
+
+      try {
+        return JSON.parse(value);
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return {
+    status: "success",
+    symbol: CONFIG.SYMBOL,
+    count: history.filter(Boolean).length,
+    history: history.filter(Boolean)
+  };
 }
 
 export default {
@@ -246,7 +328,7 @@ export default {
     if (url.pathname === "/health") {
       return json({
         status: "online",
-        bot: "ELITEPIPS PRO",
+        bot: "ELITEPIPS BOT PREMIUM",
         symbol: CONFIG.SYMBOL,
         strategy: "ULTRA SELECTIVE",
         mode: "MANUAL MT5",
@@ -256,6 +338,31 @@ export default {
       });
     }
 
+    // Public dashboard endpoint: latest analysis.
+    if (url.pathname === "/api/signal" && request.method === "GET") {
+      try {
+        return json(await getLatest(env));
+      } catch {
+        return json({
+          status: "ERROR",
+          message: "SIGNAL DATA UNAVAILABLE"
+        }, 500);
+      }
+    }
+
+    // Public dashboard endpoint: signal history.
+    if (url.pathname === "/api/history" && request.method === "GET") {
+      try {
+        return json(await getHistory(env));
+      } catch {
+        return json({
+          status: "ERROR",
+          message: "HISTORY UNAVAILABLE"
+        }, 500);
+      }
+    }
+
+    // Protected manual engine execution.
     if (url.pathname === "/api/run" && request.method === "POST") {
       if (
         !env.ADMIN_TOKEN ||
@@ -278,8 +385,13 @@ export default {
     }
 
     return json({
-      bot: "ELITEPIPS PRO",
-      message: "ULTRA SELECTIVE GOLD SIGNAL ENGINE"
+      bot: "ELITEPIPS BOT PREMIUM",
+      message: "ULTRA SELECTIVE GOLD SIGNAL ENGINE",
+      endpoints: [
+        "/health",
+        "/api/signal",
+        "/api/history"
+      ]
     });
   },
 
