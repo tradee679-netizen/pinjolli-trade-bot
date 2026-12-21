@@ -144,11 +144,15 @@ async function getAnalysisHistory(
 }
 
 function normalizeTime(value: unknown): number {
-  let time = Number(value);
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
 
-  if (!Number.isFinite(time) && typeof value === "string") {
-    time = Date.parse(value);
+    if (Number.isFinite(parsed)) {
+      return Math.floor(parsed / 1000);
+    }
   }
+
+  let time = Number(value);
 
   if (time > 1e12) {
     time = Math.floor(time / 1000);
@@ -156,6 +160,28 @@ function normalizeTime(value: unknown): number {
 
   return time;
 }
+
+/**
+ * BIQUOTE DATA NORMALIZATION
+ *
+ * Confirmed Biquote format:
+ * {
+ *   symbol: "XAUUSD",
+ *   interval: "15m",
+ *   bars: [
+ *     {
+ *       openTime: "2026-12-21T09:15:00Z",
+ *       open: 3646.338,
+ *       high: 3646.752,
+ *       low: 3643.845,
+ *       close: 3643.852,
+ *       volume: 0,
+ *       tickVolume: 297,
+ *       isOpen: true
+ *     }
+ *   ]
+ * }
+ */
 
 async function fetchCandles(
   env: Env,
@@ -188,12 +214,26 @@ async function fetchCandles(
   } else if (payload && typeof payload === "object") {
     const data = payload as Record<string, unknown>;
 
-    for (const key of ["candles", "data", "ohlc", "result"]) {
+    // Biquote's confirmed response uses "bars".
+    // Other keys remain as compatibility fallbacks.
+    for (const key of [
+      "bars",
+      "candles",
+      "data",
+      "ohlc",
+      "result"
+    ]) {
       if (Array.isArray(data[key])) {
         rows = data[key] as unknown[];
         break;
       }
     }
+  }
+
+  if (rows.length === 0) {
+    throw new Error(
+      `BIQUOTE ${timeframe}: RESPONSE DOES NOT CONTAIN CANDLE BARS`
+    );
   }
 
   const candles: Candle[] = [];
@@ -207,10 +247,20 @@ async function fetchCandles(
     const high = Number(row.high ?? row.h);
     const low = Number(row.low ?? row.l);
     const close = Number(row.close ?? row.c);
-    const volume = Number(row.volume ?? row.v ?? 0);
+
+    const volume = Number(
+      row.tickVolume ??
+      row.volume ??
+      row.v ??
+      0
+    );
 
     const time = normalizeTime(
-      row.time ?? row.timestamp ?? row.date ?? row.t
+      row.openTime ??
+      row.time ??
+      row.timestamp ??
+      row.date ??
+      row.t
     );
 
     if (
@@ -219,7 +269,10 @@ async function fetchCandles(
       !Number.isFinite(low) ||
       !Number.isFinite(close) ||
       !Number.isFinite(time) ||
+      time <= 0 ||
       open <= 0 ||
+      high <= 0 ||
+      low <= 0 ||
       close <= 0 ||
       high < low ||
       high < Math.max(open, close) ||
@@ -239,13 +292,24 @@ async function fetchCandles(
     });
   }
 
-  if (candles.length < 220) {
+  // Biquote sends newest candles first.
+  // The engine needs chronological order.
+  candles.sort((a, b) => a.time - b.time);
+
+  // Remove duplicate candle timestamps.
+  const uniqueCandles = candles.filter(
+    (candle, index, array) =>
+      index === 0 ||
+      candle.time !== array[index - 1].time
+  );
+
+  if (uniqueCandles.length < 220) {
     throw new Error(
-      `${timeframe}: INSUFFICIENT VALID CANDLES (${candles.length}/220)`
+      `${timeframe}: INSUFFICIENT VALID CANDLES (${uniqueCandles.length}/220)`
     );
   }
 
-  return candles;
+  return uniqueCandles;
 }
 
 async function fetchSpread(env: Env): Promise<number> {
