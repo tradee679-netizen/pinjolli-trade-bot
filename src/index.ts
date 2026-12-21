@@ -140,6 +140,7 @@ function parseCandle(row: any): Candle | null {
   const high = Number(row.high ?? row.h);
   const low = Number(row.low ?? row.l);
   const close = Number(row.close ?? row.c);
+
   const volume = Number(
     row.volume ?? row.tickVolume ?? 0
   );
@@ -489,12 +490,22 @@ async function processEngineResult(
     signal
   });
 
+  // Correct DiscordConfig object is passed here.
   if (env.DISCORD_WEBHOOK_URL) {
     try {
-      await sendDiscordSignal(
-        env.DISCORD_WEBHOOK_URL,
+      const discordResult = await sendDiscordSignal(
+        {
+          DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL
+        },
         signal
       );
+
+      if (!discordResult.success) {
+        console.error(
+          "Discord notification failed:",
+          discordResult.message
+        );
+      }
     } catch (error) {
       console.error("Discord signal error:", error);
     }
