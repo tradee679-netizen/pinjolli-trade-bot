@@ -2,16 +2,17 @@
 /**
  * ELITEPIPS BOT PREMIUM
  * INTELLIGENCE 2.0
- * PROFESSIONAL MAIN WORKER
+ * QUANTUM GOLD WORKER
  *
  * XAUUSD | H1 / M15 / M5
- * MANUAL MT5 EXECUTION ONLY
+ * MANUAL MT5 ONLY
  */
 
 import {
   generateSignal,
   type Candle,
-  type Signal
+  type Signal,
+  type EngineResult
 } from "./engine";
 
 import { sendDiscordSignal } from "./discord";
@@ -43,10 +44,10 @@ interface AnalysisRecord {
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
   SYMBOL: "XAUUSD",
+  BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
   ANALYSIS_LIMIT: 50,
-  SPREAD_LIMIT: 0.75,
-  BASE_URL: "https://biquote.io/api"
+  SPREAD_LIMIT: 0.75
 };
 
 function json(data: unknown, status = 200): Response {
@@ -90,18 +91,23 @@ async function saveAnalysis(
     { expirationTtl: 2592000 }
   );
 
-  const index = await env.SIGNAL_KV.get<string[]>(
+  const ids = await env.SIGNAL_KV.get<string[]>(
     "elite:analysis:index",
     "json"
   ) ?? [];
 
   await env.SIGNAL_KV.put(
     "elite:analysis:index",
-    JSON.stringify([record.id, ...index].slice(0, CONFIG.ANALYSIS_LIMIT))
+    JSON.stringify(
+      [record.id, ...ids].slice(0, CONFIG.ANALYSIS_LIMIT)
+    )
   );
 }
 
-async function saveSignal(env: Env, signal: Signal): Promise<void> {
+async function saveSignal(
+  env: Env,
+  signal: Signal
+): Promise<void> {
   const history = await env.SIGNAL_KV.get<Signal[]>(
     "elite:signals:history",
     "json"
@@ -109,11 +115,15 @@ async function saveSignal(env: Env, signal: Signal): Promise<void> {
 
   await env.SIGNAL_KV.put(
     "elite:signals:history",
-    JSON.stringify([signal, ...history].slice(0, CONFIG.HISTORY_LIMIT))
+    JSON.stringify(
+      [signal, ...history].slice(0, CONFIG.HISTORY_LIMIT)
+    )
   );
 }
 
-async function getAnalysisHistory(env: Env): Promise<AnalysisRecord[]> {
+async function getAnalysisHistory(
+  env: Env
+): Promise<AnalysisRecord[]> {
   const ids = await env.SIGNAL_KV.get<string[]>(
     "elite:analysis:index",
     "json"
@@ -133,6 +143,20 @@ async function getAnalysisHistory(env: Env): Promise<AnalysisRecord[]> {
   return records;
 }
 
+function normalizeTime(value: unknown): number {
+  let time = Number(value);
+
+  if (!Number.isFinite(time) && typeof value === "string") {
+    time = Date.parse(value);
+  }
+
+  if (time > 1e12) {
+    time = Math.floor(time / 1000);
+  }
+
+  return time;
+}
+
 async function fetchCandles(
   env: Env,
   timeframe: string
@@ -150,7 +174,9 @@ async function fetchCandles(
   );
 
   if (!response.ok) {
-    throw new Error(`BIQUOTE ${timeframe}: HTTP ${response.status}`);
+    throw new Error(
+      `BIQUOTE ${timeframe}: HTTP ${response.status}`
+    );
   }
 
   const payload: unknown = await response.json();
@@ -183,13 +209,9 @@ async function fetchCandles(
     const close = Number(row.close ?? row.c);
     const volume = Number(row.volume ?? row.v ?? 0);
 
-    const rawTime = row.time ?? row.timestamp ?? row.date ?? row.t;
-
-    let time = Number(rawTime);
-
-    if (typeof rawTime === "string" && !Number.isFinite(time)) {
-      time = Date.parse(rawTime);
-    }
+    const time = normalizeTime(
+      row.time ?? row.timestamp ?? row.date ?? row.t
+    );
 
     if (
       !Number.isFinite(open) ||
@@ -197,19 +219,24 @@ async function fetchCandles(
       !Number.isFinite(low) ||
       !Number.isFinite(close) ||
       !Number.isFinite(time) ||
-      high < low
+      open <= 0 ||
+      close <= 0 ||
+      high < low ||
+      high < Math.max(open, close) ||
+      low > Math.min(open, close)
     ) {
       continue;
     }
 
     candles.push({
+      time,
       open,
       high,
       low,
       close,
-      volume,
-      time
-    } as Candle);
+      volume: Number.isFinite(volume) ? volume : 0,
+      isOpen: row.isOpen === true
+    });
   }
 
   if (candles.length < 220) {
@@ -255,10 +282,97 @@ async function fetchSpread(env: Env): Promise<number> {
     bid <= 0 ||
     ask < bid
   ) {
-    throw new Error("INVALID BID/ASK");
+    throw new Error("INVALID BID/ASK DATA");
   }
 
   return Number((ask - bid).toFixed(3));
+}
+
+async function recordWait(
+  env: Env,
+  reason: string,
+  spread?: number
+): Promise<Response> {
+  await saveAnalysis(env, {
+    symbol: CONFIG.SYMBOL,
+    status: "WAIT",
+    reason,
+    timeframe: "M5",
+    spread
+  });
+
+  return json({
+    status: "WAIT",
+    bot: CONFIG.BOT_NAME,
+    symbol: CONFIG.SYMBOL,
+    reason,
+    spread,
+    execution: "MANUAL MT5 ONLY"
+  });
+}
+
+async function processEngineResult(
+  env: Env,
+  result: EngineResult,
+  spread: number
+): Promise<Response> {
+  if (result.status === "WAIT") {
+    return recordWait(
+      env,
+      result.reason || "NO QUALIFIED SETUP",
+      spread
+    );
+  }
+
+  if (result.status !== "SIGNAL" || !result.signal) {
+    throw new Error("ENGINE RETURNED INVALID SIGNAL RESULT");
+  }
+
+  const signal: Signal = result.signal;
+
+  if (
+    signal.direction !== "BUY" &&
+    signal.direction !== "SELL"
+  ) {
+    throw new Error("INVALID SIGNAL DIRECTION");
+  }
+
+  await saveAnalysis(env, {
+    symbol: CONFIG.SYMBOL,
+    status: signal.direction,
+    reason: result.reason,
+    timeframe: signal.timeframe,
+    score: signal.score,
+    entry: signal.entry,
+    stopLoss: signal.stopLoss,
+    takeProfit1: signal.takeProfit1,
+    takeProfit2: signal.takeProfit2,
+    spread
+  });
+
+  await saveSignal(env, signal);
+
+  let discord = {
+    success: false,
+    message: "DISCORD WEBHOOK NOT CONFIGURED"
+  };
+
+  if (env.DISCORD_WEBHOOK_URL) {
+    discord = await sendDiscordSignal(
+      { DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL },
+      signal
+    );
+  }
+
+  return json({
+    status: "SIGNAL",
+    bot: CONFIG.BOT_NAME,
+    symbol: CONFIG.SYMBOL,
+    reason: result.reason,
+    signal,
+    discord,
+    execution: "MANUAL MT5 ONLY"
+  });
 }
 
 async function runEngine(env: Env): Promise<Response> {
@@ -275,94 +389,22 @@ async function runEngine(env: Env): Promise<Response> {
     ]);
 
     if (spread > CONFIG.SPREAD_LIMIT) {
-      const reason = `SPREAD TOO HIGH: ${spread}`;
-
-      await saveAnalysis(env, {
-        symbol: CONFIG.SYMBOL,
-        status: "WAIT",
-        reason,
-        timeframe: "M5",
+      return recordWait(
+        env,
+        `SPREAD TOO HIGH: ${spread}`,
         spread
-      });
-
-      return json({ status: "WAIT", reason, spread });
+      );
     }
 
-    const result = await generateSignal({
+    const result: EngineResult = generateSignal({
       h1,
       m15,
       m5,
       spread,
-      now: Date.now()
+      now: Math.floor(Date.now() / 1000)
     });
 
-    if (!result) {
-      throw new Error("ENGINE RETURNED EMPTY RESULT");
-    }
-
-    const signal = result as Signal;
-
-    if (
-      signal.direction !== "BUY" &&
-      signal.direction !== "SELL"
-    ) {
-      const reason = "NO QUALIFIED TRADING SETUP";
-
-      await saveAnalysis(env, {
-        symbol: CONFIG.SYMBOL,
-        status: "WAIT",
-        reason,
-        timeframe: "M5",
-        score: Number(signal.score),
-        spread
-      });
-
-      return json({
-        status: "WAIT",
-        reason,
-        symbol: CONFIG.SYMBOL,
-        bot: CONFIG.BOT_NAME
-      });
-    }
-
-    await saveAnalysis(env, {
-      symbol: CONFIG.SYMBOL,
-      status: signal.direction,
-      reason: "CONFIRMED ENGINE SIGNAL",
-      timeframe: signal.timeframe,
-      score: signal.score,
-      entry: signal.entry,
-      stopLoss: signal.stopLoss,
-      takeProfit1: signal.takeProfit1,
-      takeProfit2: signal.takeProfit2,
-      spread
-    });
-
-    await saveSignal(env, signal);
-
-    let discord: {
-      success: boolean;
-      message: string;
-    } = {
-      success: false,
-      message: "DISCORD WEBHOOK NOT CONFIGURED"
-    };
-
-    if (env.DISCORD_WEBHOOK_URL) {
-      discord = await sendDiscordSignal(
-        { DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL },
-        signal
-      );
-    }
-
-    return json({
-      status: signal.direction,
-      bot: CONFIG.BOT_NAME,
-      symbol: CONFIG.SYMBOL,
-      signal,
-      discord,
-      execution: "MANUAL MT5 ONLY"
-    });
+    return await processEngineResult(env, result, spread);
 
   } catch (error) {
     const reason = getError(error);
@@ -375,14 +417,15 @@ async function runEngine(env: Env): Promise<Response> {
         timeframe: "M5"
       });
     } catch {
-      // Keep original error.
+      // Preserve the original error.
     }
 
     return json({
       status: "ERROR",
       bot: CONFIG.BOT_NAME,
       symbol: CONFIG.SYMBOL,
-      reason
+      reason,
+      execution: "MANUAL MT5 ONLY"
     }, 500);
   }
 }
@@ -409,7 +452,7 @@ async function handleRequest(
       status: "online",
       bot: CONFIG.BOT_NAME,
       symbol: CONFIG.SYMBOL,
-      strategy: "ULTRA SELECTIVE",
+      strategy: "QUANTUM GOLD - ULTRA SELECTIVE",
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
@@ -439,16 +482,21 @@ async function handleRequest(
 
     return json({
       status: "success",
+      symbol: CONFIG.SYMBOL,
       count: history.length,
       history
     });
   }
 
-  if (path === "/api/analysis-history" && request.method === "GET") {
+  if (
+    path === "/api/analysis-history" &&
+    request.method === "GET"
+  ) {
     const history = await getAnalysisHistory(env);
 
     return json({
       status: "success",
+      symbol: CONFIG.SYMBOL,
       count: history.length,
       history
     });
@@ -456,7 +504,9 @@ async function handleRequest(
 
   if (path === "/api/run" && request.method === "POST") {
     if (!env.ADMIN_TOKEN) {
-      return json({ error: "ADMIN TOKEN NOT CONFIGURED" }, 503);
+      return json({
+        error: "ADMIN TOKEN NOT CONFIGURED"
+      }, 503);
     }
 
     const authorization = request.headers.get("Authorization");
@@ -470,12 +520,22 @@ async function handleRequest(
 
   return json({
     status: "error",
-    message: "ENDPOINT NOT FOUND"
+    message: "ENDPOINT NOT FOUND",
+    available: [
+      "/health",
+      "/api/signal",
+      "/api/history",
+      "/api/analysis-history",
+      "/api/run"
+    ]
   }, 404);
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env
+  ): Promise<Response> {
     try {
       return await handleRequest(request, env);
     } catch (error) {
