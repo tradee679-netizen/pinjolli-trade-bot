@@ -4,20 +4,13 @@
  * INTELLIGENCE 2.0
  * QUANTUM GOLD ENGINE
  *
- * Instrument: XAUUSD
- * Execution: Manual MT5
- * Timeframes: H1 / M15 / M5
+ * Strategy:
+ * H1 Institutional Trend
+ * M15 Liquidity Sweep + Market Structure Shift
+ * M5 Displacement + FVG Retracement
  *
- * Modules:
- * - Market Regime Detection
- * - Multi-Timeframe Trend Analysis
- * - Liquidity Sweep
- * - Break of Structure
- * - Displacement
- * - Fair Value Gap
- * - Smart Entry Validation
- * - Structural Stop Loss
- * - Dynamic Risk/Reward
+ * Instrument: XAUUSD
+ * Execution: Manual MT5 ONLY
  *
  * TP1: 2.5R
  * TP2: 4R
@@ -72,7 +65,7 @@ type Analysis = {
   candles: Candle[];
   ema20: number;
   ema50: number;
-  ema200: number;
+  ema100: number;
   rsi: number;
   atr: number;
   adx: number;
@@ -80,46 +73,72 @@ type Analysis = {
   minusDI: number;
 };
 
+type FVGZone = {
+  low: number;
+  high: number;
+  midpoint: number;
+  index: number;
+};
+
+type StructureResult = {
+  confirmed: boolean;
+  sweepIndex: number;
+  bosIndex: number;
+};
+
 // =====================================================
 // CONFIGURATION
 // =====================================================
 
 const CONFIG = {
-  MIN_SCORE: 90,
+  // Historical requirements
+  MIN_H1_CANDLES: 120,
+  MIN_M15_CANDLES: 120,
+  MIN_M5_CANDLES: 120,
 
-  EMA_FAST: 50,
-  EMA_MEDIUM: 20,
-  EMA_SLOW: 200,
+  // Indicators
+  EMA_FAST: 20,
+  EMA_TREND: 50,
+  EMA_H1_SLOW: 100,
 
   RSI_PERIOD: 14,
   ATR_PERIOD: 14,
   ADX_PERIOD: 14,
 
-  MIN_ADX: 20,
+  // Market quality
+  MIN_M5_ADX: 16,
+  MIN_REGIME_CONFIDENCE: 50,
 
-  MAX_RSI_BUY: 70,
-  MIN_RSI_SELL: 30,
-
-  MIN_CANDLES: 220,
-
+  // Execution protection
   MAX_SPREAD: 0.75,
-
   MAX_CANDLE_AGE_SECONDS: 600,
+  MAX_ENTRY_DISTANCE_ATR: 0.65,
 
+  // Structure
   SWING_LOOKBACK: 12,
+  SWEEP_LOOKBACK: 12,
+  BOS_LOOKBACK: 5,
+  MAX_BOS_DELAY: 6,
 
+  // Displacement
+  MIN_DISPLACEMENT_ATR: 0.55,
+  MIN_BODY_RATIO: 0.65,
+
+  // Risk
   SL_ATR_BUFFER: 0.15,
   MIN_RISK_ATR: 0.50,
   MAX_RISK_ATR: 2.20,
 
-  MAX_ENTRY_DISTANCE_ATR: 1.50,
-
-  MIN_DISPLACEMENT_ATR: 0.65,
-
+  // Targets
   TP1_R: 2.5,
   TP2_R: 4.0,
 
-  MIN_REGIME_CONFIDENCE: 50
+  // Selectivity
+  MIN_SCORE: 85,
+
+  // FVG
+  FVG_LOOKBACK: 10,
+  MIN_FVG_ATR: 0.08
 };
 
 const roundPrice = (value: number): number =>
@@ -132,29 +151,30 @@ const roundPrice = (value: number): number =>
 function validCandles(input: Candle[]): Candle[] {
   if (!Array.isArray(input)) return [];
 
-  const clean = input
-    .filter(c =>
-      Number.isFinite(c.time) &&
-      Number.isFinite(c.open) &&
-      Number.isFinite(c.high) &&
-      Number.isFinite(c.low) &&
-      Number.isFinite(c.close) &&
-      c.open > 0 &&
-      c.close > 0 &&
-      c.high >= c.low &&
-      c.high >= Math.max(c.open, c.close) &&
-      c.low <= Math.min(c.open, c.close) &&
-      c.isOpen !== true
-    )
-    .sort((a, b) => a.time - b.time);
-
   const unique = new Map<number, Candle>();
 
-  for (const candle of clean) {
+  for (const candle of input) {
+    if (
+      !Number.isFinite(candle.time) ||
+      !Number.isFinite(candle.open) ||
+      !Number.isFinite(candle.high) ||
+      !Number.isFinite(candle.low) ||
+      !Number.isFinite(candle.close) ||
+      candle.open <= 0 ||
+      candle.close <= 0 ||
+      candle.high < Math.max(candle.open, candle.close) ||
+      candle.low > Math.min(candle.open, candle.close) ||
+      candle.high < candle.low ||
+      candle.isOpen === true
+    ) {
+      continue;
+    }
+
     unique.set(candle.time, candle);
   }
 
-  return [...unique.values()];
+  return [...unique.values()]
+    .sort((a, b) => a.time - b.time);
 }
 
 function toRegimeCandles(
@@ -170,10 +190,13 @@ function toRegimeCandles(
 }
 
 // =====================================================
-// TECHNICAL INDICATORS
+// INDICATORS
 // =====================================================
 
-function ema(values: number[], period: number): number {
+function ema(
+  values: number[],
+  period: number
+): number {
   if (values.length < period) return NaN;
 
   const multiplier = 2 / (period + 1);
@@ -182,9 +205,9 @@ function ema(values: number[], period: number): number {
     .slice(0, period)
     .reduce((sum, value) => sum + value, 0) / period;
 
-  for (const value of values.slice(period)) {
+  for (let i = period; i < values.length; i++) {
     result =
-      value * multiplier +
+      values[i] * multiplier +
       result * (1 - multiplier);
   }
 
@@ -213,15 +236,13 @@ function rsi(
   for (let i = period + 1; i < values.length; i++) {
     const change = values[i] - values[i - 1];
 
-    avgGain = (
-      avgGain * (period - 1) +
-      Math.max(change, 0)
-    ) / period;
+    avgGain =
+      (avgGain * (period - 1) + Math.max(change, 0)) /
+      period;
 
-    avgLoss = (
-      avgLoss * (period - 1) +
-      Math.max(-change, 0)
-    ) / period;
+    avgLoss =
+      (avgLoss * (period - 1) + Math.max(-change, 0)) /
+      period;
   }
 
   if (avgLoss === 0) return 100;
@@ -249,17 +270,10 @@ function atr(
     ));
   }
 
-  let result = ranges
-    .slice(0, period)
-    .reduce((a, b) => a + b, 0) / period;
+  const recent = ranges.slice(-period);
 
-  for (const value of ranges.slice(period)) {
-    result = (
-      result * (period - 1) + value
-    ) / period;
-  }
-
-  return result;
+  return recent.reduce((a, b) => a + b, 0) /
+    recent.length;
 }
 
 function directionalStrength(
@@ -333,22 +347,22 @@ function directionalStrength(
         smoothMinus - smoothMinus / period + minusDM[i];
     }
 
-    const pdi = smoothTR
+    const plusDI = smoothTR > 0
       ? 100 * smoothPlus / smoothTR
       : 0;
 
-    const mdi = smoothTR
+    const minusDI = smoothTR > 0
       ? 100 * smoothMinus / smoothTR
       : 0;
 
-    latestPlusDI = pdi;
-    latestMinusDI = mdi;
+    latestPlusDI = plusDI;
+    latestMinusDI = minusDI;
 
-    const sum = pdi + mdi;
+    const sum = plusDI + minusDI;
 
     dx.push(
-      sum
-        ? 100 * Math.abs(pdi - mdi) / sum
+      sum > 0
+        ? 100 * Math.abs(plusDI - minusDI) / sum
         : 0
     );
   }
@@ -366,9 +380,8 @@ function directionalStrength(
     .reduce((a, b) => a + b, 0) / period;
 
   for (const value of dx.slice(period)) {
-    adxValue = (
-      adxValue * (period - 1) + value
-    ) / period;
+    adxValue =
+      (adxValue * (period - 1) + value) / period;
   }
 
   return {
@@ -379,18 +392,20 @@ function directionalStrength(
 }
 
 // =====================================================
-// MULTI-TIMEFRAME ANALYSIS
+// TIMEFRAME ANALYSIS
 // =====================================================
 
-function analyze(input: Candle[]): Analysis | null {
+function analyze(
+  input: Candle[],
+  minimumCandles: number
+): Analysis | null {
   const candles = validCandles(input);
 
-  if (candles.length < CONFIG.MIN_CANDLES) {
+  if (candles.length < minimumCandles) {
     return null;
   }
 
   const closes = candles.map(c => c.close);
-
   const strength = directionalStrength(
     candles,
     CONFIG.ADX_PERIOD
@@ -399,9 +414,9 @@ function analyze(input: Candle[]): Analysis | null {
   const result: Analysis = {
     candles,
 
-    ema20: ema(closes, CONFIG.EMA_MEDIUM),
-    ema50: ema(closes, CONFIG.EMA_FAST),
-    ema200: ema(closes, CONFIG.EMA_SLOW),
+    ema20: ema(closes, CONFIG.EMA_FAST),
+    ema50: ema(closes, CONFIG.EMA_TREND),
+    ema100: ema(closes, CONFIG.EMA_H1_SLOW),
 
     rsi: rsi(closes, CONFIG.RSI_PERIOD),
     atr: atr(candles, CONFIG.ATR_PERIOD),
@@ -411,18 +426,9 @@ function analyze(input: Candle[]): Analysis | null {
     minusDI: strength.minusDI
   };
 
-  const numericValues = [
-    result.ema20,
-    result.ema50,
-    result.ema200,
-    result.rsi,
-    result.atr,
-    result.adx,
-    result.plusDI,
-    result.minusDI
-  ];
-
-  if (!numericValues.every(Number.isFinite)) {
+  if (!Object.values(result)
+    .filter(value => typeof value === "number")
+    .every(Number.isFinite)) {
     return null;
   }
 
@@ -430,103 +436,296 @@ function analyze(input: Candle[]): Analysis | null {
 }
 
 // =====================================================
-// MARKET STRUCTURE INTELLIGENCE
+// H1 INSTITUTIONAL TREND
 // =====================================================
 
-function liquiditySweep(
-  candles: Candle[],
-  direction: Direction
-): boolean {
-  if (candles.length < 22) return false;
+function getTrend(
+  analysis: Analysis
+): Direction | null {
+  const last = analysis.candles[
+    analysis.candles.length - 1
+  ];
 
-  const last = candles[candles.length - 1];
-  const previous = candles.slice(-21, -1);
+  const bullish =
+    analysis.ema50 > analysis.ema100 &&
+    last.close > analysis.ema50;
 
-  if (direction === "BUY") {
-    const lowest = Math.min(
-      ...previous.map(c => c.low)
-    );
+  const bearish =
+    analysis.ema50 < analysis.ema100 &&
+    last.close < analysis.ema50;
 
-    return (
-      last.low < lowest &&
-      last.close > lowest
-    );
-  }
+  if (bullish) return "BUY";
+  if (bearish) return "SELL";
 
-  const highest = Math.max(
-    ...previous.map(c => c.high)
-  );
-
-  return (
-    last.high > highest &&
-    last.close < highest
-  );
+  return null;
 }
 
-function structureBreak(
+// =====================================================
+// LIQUIDITY SWEEP
+// =====================================================
+
+function findLiquiditySweep(
   candles: Candle[],
   direction: Direction
-): boolean {
-  const last = candles[candles.length - 1];
-  const previous = candles.slice(-6, -1);
+): number {
+  const start = Math.max(
+    5,
+    candles.length - CONFIG.SWEEP_LOOKBACK
+  );
 
-  if (previous.length !== 5) return false;
+  // The latest candle is reserved for confirmation.
+  for (
+    let i = candles.length - 2;
+    i >= start;
+    i--
+  ) {
+    const current = candles[i];
 
-  if (direction === "BUY") {
-    return last.close > Math.max(
-      ...previous.map(c => c.high)
+    const previous = candles.slice(
+      Math.max(0, i - 5),
+      i
     );
+
+    if (previous.length < 5) continue;
+
+    if (direction === "BUY") {
+      const previousLow = Math.min(
+        ...previous.map(c => c.low)
+      );
+
+      if (
+        current.low < previousLow &&
+        current.close > previousLow
+      ) {
+        return i;
+      }
+    } else {
+      const previousHigh = Math.max(
+        ...previous.map(c => c.high)
+      );
+
+      if (
+        current.high > previousHigh &&
+        current.close < previousHigh
+      ) {
+        return i;
+      }
+    }
   }
 
-  return last.close < Math.min(
-    ...previous.map(c => c.low)
-  );
+  return -1;
 }
 
-function displacement(
+// =====================================================
+// MARKET STRUCTURE SHIFT
+// =====================================================
+
+function confirmStructureShift(
+  candles: Candle[],
+  direction: Direction
+): StructureResult {
+  const sweepIndex = findLiquiditySweep(
+    candles,
+    direction
+  );
+
+  if (sweepIndex < 0) {
+    return {
+      confirmed: false,
+      sweepIndex: -1,
+      bosIndex: -1
+    };
+  }
+
+  const end = Math.min(
+    candles.length - 1,
+    sweepIndex + CONFIG.MAX_BOS_DELAY
+  );
+
+  for (
+    let i = sweepIndex + 1;
+    i <= end;
+    i++
+  ) {
+    const previous = candles.slice(
+      Math.max(sweepIndex + 1, i - CONFIG.BOS_LOOKBACK),
+      i
+    );
+
+    if (previous.length < 2) continue;
+
+    if (direction === "BUY") {
+      const previousHigh = Math.max(
+        ...previous.map(c => c.high)
+      );
+
+      if (candles[i].close > previousHigh) {
+        return {
+          confirmed: true,
+          sweepIndex,
+          bosIndex: i
+        };
+      }
+    } else {
+      const previousLow = Math.min(
+        ...previous.map(c => c.low)
+      );
+
+      if (candles[i].close < previousLow) {
+        return {
+          confirmed: true,
+          sweepIndex,
+          bosIndex: i
+        };
+      }
+    }
+  }
+
+  return {
+    confirmed: false,
+    sweepIndex,
+    bosIndex: -1
+  };
+}
+
+// =====================================================
+// DISPLACEMENT
+// =====================================================
+
+function hasDisplacement(
   candles: Candle[],
   direction: Direction,
   atrValue: number
 ): boolean {
-  const last = candles[candles.length - 1];
+  const start = Math.max(
+    0,
+    candles.length - 5
+  );
 
-  const body = Math.abs(last.close - last.open);
-  const range = last.high - last.low;
+  for (let i = start; i < candles.length; i++) {
+    const candle = candles[i];
 
-  if (range <= 0 || atrValue <= 0) return false;
+    const range = candle.high - candle.low;
+    const body = Math.abs(
+      candle.close - candle.open
+    );
 
-  if (
-    body <
-    atrValue * CONFIG.MIN_DISPLACEMENT_ATR
-  ) {
-    return false;
+    if (range <= 0) continue;
+
+    const bodyRatio = body / range;
+
+    if (
+      body < atrValue * CONFIG.MIN_DISPLACEMENT_ATR ||
+      bodyRatio < CONFIG.MIN_BODY_RATIO
+    ) {
+      continue;
+    }
+
+    const closePosition =
+      (candle.close - candle.low) / range;
+
+    if (
+      direction === "BUY" &&
+      candle.close > candle.open &&
+      closePosition >= 0.75
+    ) {
+      return true;
+    }
+
+    if (
+      direction === "SELL" &&
+      candle.close < candle.open &&
+      closePosition <= 0.25
+    ) {
+      return true;
+    }
   }
 
-  const closePosition =
-    (last.close - last.low) / range;
-
-  return direction === "BUY"
-    ? last.close > last.open &&
-      closePosition >= 0.75
-    : last.close < last.open &&
-      closePosition <= 0.25;
+  return false;
 }
 
-function fairValueGap(
+// =====================================================
+// FAIR VALUE GAP
+// =====================================================
+
+function findFVG(
   candles: Candle[],
-  direction: Direction
-): boolean {
-  if (candles.length < 3) return false;
+  direction: Direction,
+  atrValue: number
+): FVGZone | null {
+  const lastIndex = candles.length - 1;
 
-  const a = candles[candles.length - 3];
-  const c = candles[candles.length - 1];
+  const start = Math.max(
+    2,
+    lastIndex - CONFIG.FVG_LOOKBACK
+  );
 
-  return direction === "BUY"
-    ? c.low > a.high
-    : c.high < a.low;
+  // Find a recent gap. The latest candle must
+  // retrace into the zone before an entry is allowed.
+  for (
+    let i = lastIndex - 1;
+    i >= start;
+    i--
+  ) {
+    const first = candles[i - 2];
+    const third = candles[i];
+
+    let low: number;
+    let high: number;
+
+    if (direction === "BUY") {
+      low = first.high;
+      high = third.low;
+    } else {
+      low = third.high;
+      high = first.low;
+    }
+
+    const gapSize = high - low;
+
+    if (
+      !Number.isFinite(gapSize) ||
+      gapSize < atrValue * CONFIG.MIN_FVG_ATR ||
+      high <= low
+    ) {
+      continue;
+    }
+
+    const current = candles[lastIndex];
+
+    const intersects =
+      current.low <= high &&
+      current.high >= low;
+
+    if (!intersects) continue;
+
+    const midpoint = (low + high) / 2;
+
+    // Avoid chasing a price that has already
+    // moved too far from the FVG midpoint.
+    if (
+      Math.abs(current.close - midpoint) >
+      atrValue * CONFIG.MAX_ENTRY_DISTANCE_ATR
+    ) {
+      continue;
+    }
+
+    return {
+      low,
+      high,
+      midpoint,
+      index: i
+    };
+  }
+
+  return null;
 }
 
-function swingStop(
+// =====================================================
+// STRUCTURAL STOP LOSS
+// =====================================================
+
+function calculateStopLoss(
   candles: Candle[],
   direction: Direction,
   atrValue: number
@@ -547,125 +746,88 @@ function swingStop(
 }
 
 // =====================================================
-// SMART ENTRY VALIDATION
+// SETUP SCORE
 // =====================================================
 
-function entryIsValid(
-  entry: number,
-  emaValue: number,
-  atrValue: number
-): boolean {
-  if (
-    !Number.isFinite(entry) ||
-    !Number.isFinite(emaValue) ||
-    !Number.isFinite(atrValue) ||
-    atrValue <= 0
-  ) {
-    return false;
-  }
-
-  const distance = Math.abs(entry - emaValue);
-
-  return (
-    distance <=
-    atrValue * CONFIG.MAX_ENTRY_DISTANCE_ATR
-  );
-}
-
-// =====================================================
-// SETUP SCORING
-// =====================================================
-
-function scoreSetup(
-  h1: Analysis,
-  m15: Analysis,
-  m5: Analysis,
-  direction: Direction
-): {
+function scoreSetup(params: {
+  direction: Direction;
+  h1: Analysis;
+  m15: Analysis;
+  m5: Analysis;
+  structure: StructureResult;
+  displacement: boolean;
+  fvg: FVGZone;
+}): {
   score: number;
   reasons: string[];
 } {
+  const {
+    direction,
+    h1,
+    m15,
+    m5,
+    structure,
+    displacement,
+    fvg
+  } = params;
+
   let score = 0;
   const reasons: string[] = [];
 
   const bullish = direction === "BUY";
 
-  if (
-    bullish
-      ? h1.ema50 > h1.ema200
-      : h1.ema50 < h1.ema200
-  ) {
+  const h1Aligned = bullish
+    ? h1.ema50 > h1.ema100
+    : h1.ema50 < h1.ema100;
+
+  const m15Aligned = bullish
+    ? m15.ema50 > m15.ema100
+    : m15.ema50 < m15.ema100;
+
+  const pressureAligned = bullish
+    ? m5.plusDI > m5.minusDI
+    : m5.minusDI > m5.plusDI;
+
+  if (h1Aligned) {
     score += 20;
     reasons.push("H1 INSTITUTIONAL TREND");
   }
 
-  if (
-    bullish
-      ? m15.ema50 > m15.ema200
-      : m15.ema50 < m15.ema200
-  ) {
+  if (m15Aligned) {
     score += 15;
-    reasons.push("M15 TREND CONFIRMED");
+    reasons.push("M15 TREND CONFIRMATION");
   }
 
-  if (
-    bullish
-      ? m5.ema50 > m5.ema200
-      : m5.ema50 < m5.ema200
-  ) {
-    score += 10;
-    reasons.push("M5 TREND ALIGNMENT");
+  if (structure.confirmed) {
+    score += 20;
+    reasons.push("LIQUIDITY SWEEP + STRUCTURE SHIFT");
   }
 
-  if (m5.adx >= CONFIG.MIN_ADX) {
-    score += 10;
-    reasons.push("STRONG MARKET MOMENTUM");
-  }
-
-  if (
-    bullish
-      ? m5.rsi > 50 &&
-        m5.rsi < CONFIG.MAX_RSI_BUY
-      : m5.rsi < 50 &&
-        m5.rsi > CONFIG.MIN_RSI_SELL
-  ) {
-    score += 10;
-    reasons.push("RSI MOMENTUM CONFIRMED");
-  }
-
-  if (liquiditySweep(m5.candles, direction)) {
+  if (displacement) {
     score += 15;
-    reasons.push("LIQUIDITY SWEEP CONFIRMED");
+    reasons.push("M5 DISPLACEMENT CONFIRMED");
   }
 
-  if (structureBreak(m5.candles, direction)) {
-    score += 10;
-    reasons.push("BREAK OF STRUCTURE");
+  if (fvg) {
+    score += 15;
+    reasons.push("FVG RETRACEMENT ENTRY");
   }
 
   if (
-    displacement(
-      m5.candles,
-      direction,
-      m5.atr
-    )
+    m5.adx >= CONFIG.MIN_M5_ADX &&
+    pressureAligned
+  ) {
+    score += 10;
+    reasons.push("DIRECTIONAL MOMENTUM");
+  }
+
+  if (
+    bullish
+      ? m5.rsi >= 45 && m5.rsi <= 68
+      : m5.rsi <= 55 && m5.rsi >= 32
   ) {
     score += 5;
-    reasons.push("STRONG PRICE DISPLACEMENT");
-  }
-
-  if (fairValueGap(m5.candles, direction)) {
-    score += 5;
-    reasons.push("FAIR VALUE GAP");
-  }
-
-  const directionalAlignment = bullish
-    ? m5.plusDI > m5.minusDI
-    : m5.minusDI > m5.plusDI;
-
-  if (directionalAlignment) {
-    score += 5;
-    reasons.push("DIRECTIONAL PRESSURE CONFIRMED");
+    reasons.push("RSI MOMENTUM FILTER");
   }
 
   return {
@@ -701,16 +863,27 @@ export function generateSignal(params: {
     };
   }
 
-  // 2. Multi-timeframe analysis
+  // 2. Analyze all timeframes
 
-  const h1 = analyze(params.h1);
-  const m15 = analyze(params.m15);
-  const m5 = analyze(params.m5);
+  const h1 = analyze(
+    params.h1,
+    CONFIG.MIN_H1_CANDLES
+  );
+
+  const m15 = analyze(
+    params.m15,
+    CONFIG.MIN_M15_CANDLES
+  );
+
+  const m5 = analyze(
+    params.m5,
+    CONFIG.MIN_M5_CANDLES
+  );
 
   if (!h1 || !m15 || !m5) {
     return {
       status: "WAIT",
-      reason: "INSUFFICIENT OR INVALID MARKET DATA"
+      reason: "HISTORY WARMUP - INSUFFICIENT VALID CANDLES"
     };
   }
 
@@ -743,7 +916,7 @@ export function generateSignal(params: {
     };
   }
 
-  // 5. MARKET REGIME DETECTION 2.0
+  // 5. Market regime detection
 
   const h1Regime = detectMarketRegime(
     toRegimeCandles(h1.candles)
@@ -764,186 +937,226 @@ export function generateSignal(params: {
   ) {
     return {
       status: "WAIT",
-      reason: "MARKET REGIME: HIGH VOLATILITY"
+      reason: "HIGH VOLATILITY - CAPITAL PROTECTION"
     };
   }
 
   if (
-    m5Regime.regime !== "TREND" ||
-    !m5Regime.allowTrading ||
-    m5Regime.confidence <
-      CONFIG.MIN_REGIME_CONFIDENCE
+    h1Regime.regime === "UNCLEAR" ||
+    m15Regime.regime === "UNCLEAR" ||
+    h1Regime.confidence < CONFIG.MIN_REGIME_CONFIDENCE
   ) {
     return {
       status: "WAIT",
-      reason:
-        "MARKET REGIME: M5 " +
-        m5Regime.regime +
-        " - WAIT FOR CONFIRMATION"
+      reason: "HIGHER TIMEFRAME REGIME UNCLEAR"
     };
   }
 
-  // 6. Directional analysis
+  // 6. H1 directional bias
 
-  const directions: Direction[] = [
-    "BUY",
-    "SELL"
+  const h1Direction = getTrend(h1);
+
+  if (!h1Direction) {
+    return {
+      status: "WAIT",
+      reason: "H1 TREND NOT CONFIRMED"
+    };
+  }
+
+  // 7. M15 confirmation
+
+  const m15Direction = getTrend(m15);
+
+  if (m15Direction !== h1Direction) {
+    return {
+      status: "WAIT",
+      reason: "H1 / M15 DIRECTIONAL CONFLICT"
+    };
+  }
+
+  const direction = h1Direction;
+
+  // 8. M15 liquidity and structure
+
+  const structure = confirmStructureShift(
+    m15.candles,
+    direction
+  );
+
+  if (!structure.confirmed) {
+    return {
+      status: "WAIT",
+      reason: "WAITING FOR M15 LIQUIDITY + STRUCTURE SHIFT"
+    };
+  }
+
+  // 9. M5 displacement
+
+  const displacementConfirmed = hasDisplacement(
+    m5.candles,
+    direction,
+    m5.atr
+  );
+
+  if (!displacementConfirmed) {
+    return {
+      status: "WAIT",
+      reason: "WAITING FOR M5 DISPLACEMENT"
+    };
+  }
+
+  // 10. M5 FVG retracement
+
+  const fvg = findFVG(
+    m5.candles,
+    direction,
+    m5.atr
+  );
+
+  if (!fvg) {
+    return {
+      status: "WAIT",
+      reason: "WAITING FOR VALID FVG RETRACEMENT"
+    };
+  }
+
+  // 11. Entry at FVG midpoint
+
+  const entry = fvg.midpoint;
+
+  if (
+    !Number.isFinite(entry) ||
+    entry <= 0
+  ) {
+    return {
+      status: "WAIT",
+      reason: "INVALID FVG ENTRY"
+    };
+  }
+
+  // Do not create an entry far from current price.
+
+  if (
+    Math.abs(last.close - entry) >
+    m5.atr * CONFIG.MAX_ENTRY_DISTANCE_ATR
+  ) {
+    return {
+      status: "WAIT",
+      reason: "ENTRY TOO FAR FROM CURRENT PRICE"
+    };
+  }
+
+  // 12. Structural stop loss
+
+  const stopLoss = calculateStopLoss(
+    m5.candles,
+    direction,
+    m5.atr
+  );
+
+  const risk = direction === "BUY"
+    ? entry - stopLoss
+    : stopLoss - entry;
+
+  if (
+    !Number.isFinite(risk) ||
+    risk <= 0 ||
+    risk < m5.atr * CONFIG.MIN_RISK_ATR ||
+    risk > m5.atr * CONFIG.MAX_RISK_ATR
+  ) {
+    return {
+      status: "WAIT",
+      reason: "STRUCTURAL RISK OUTSIDE SAFE LIMITS"
+    };
+  }
+
+  // 13. Score
+
+  const setup = scoreSetup({
+    direction,
+    h1,
+    m15,
+    m5,
+    structure,
+    displacement: displacementConfirmed,
+    fvg
+  });
+
+  if (setup.score < CONFIG.MIN_SCORE) {
+    return {
+      status: "WAIT",
+      reason: "SETUP QUALITY BELOW MINIMUM SCORE"
+    };
+  }
+
+  // 14. Reward targets
+
+  const takeProfit1 = direction === "BUY"
+    ? entry + risk * CONFIG.TP1_R
+    : entry - risk * CONFIG.TP1_R;
+
+  const takeProfit2 = direction === "BUY"
+    ? entry + risk * CONFIG.TP2_R
+    : entry - risk * CONFIG.TP2_R;
+
+  const riskReward =
+    Math.abs(takeProfit1 - entry) / risk;
+
+  if (
+    !Number.isFinite(takeProfit1) ||
+    !Number.isFinite(takeProfit2) ||
+    riskReward < CONFIG.TP1_R
+  ) {
+    return {
+      status: "WAIT",
+      reason: "RISK / REWARD VALIDATION FAILED"
+    };
+  }
+
+  // 15. Strategy details
+
+  const strategy = [
+    "ELITEPIPS INTELLIGENCE 2.0",
+    "H1 INSTITUTIONAL TREND",
+    "M15 LIQUIDITY SWEEP",
+    "M15 MARKET STRUCTURE SHIFT",
+    "M5 DISPLACEMENT",
+    "M5 FVG RETRACEMENT",
+    "FVG MIDPOINT ENTRY",
+    "STRUCTURAL STOP LOSS",
+    "TP1: 2.5R",
+    "TP2: 4R",
+    "H1 REGIME: " + h1Regime.regime,
+    "M15 REGIME: " + m15Regime.regime,
+    "M5 REGIME: " + m5Regime.regime,
+    ...setup.reasons
   ];
 
-  for (const direction of directions) {
-    const bullish = direction === "BUY";
-
-    // 7. Higher timeframe agreement
-
-    const trendAligned = bullish
-      ? h1.ema50 > h1.ema200 &&
-        m15.ema50 > m15.ema200
-      : h1.ema50 < h1.ema200 &&
-        m15.ema50 < m15.ema200;
-
-    if (!trendAligned) continue;
-
-    // 8. Mandatory market structure confirmation
-
-    const sweep = liquiditySweep(
-      m5.candles,
-      direction
-    );
-
-    const bos = structureBreak(
-      m5.candles,
-      direction
-    );
-
-    const impulse = displacement(
-      m5.candles,
-      direction,
-      m5.atr
-    );
-
-    if (!sweep || !bos || !impulse) {
-      continue;
-    }
-
-    // 9. Directional pressure
-
-    const directionalAlignment = bullish
-      ? m5.plusDI > m5.minusDI
-      : m5.minusDI > m5.plusDI;
-
-    if (
-      m5.adx < CONFIG.MIN_ADX ||
-      !directionalAlignment
-    ) {
-      continue;
-    }
-
-    // 10. Setup score
-
-    const setup = scoreSetup(
-      h1,
-      m15,
-      m5,
-      direction
-    );
-
-    if (setup.score < CONFIG.MIN_SCORE) {
-      continue;
-    }
-
-    // 11. Smart entry validation
-
-    const entry = last.close;
-
-    if (
-      !entryIsValid(
-        entry,
-        m5.ema20,
-        m5.atr
-      )
-    ) {
-      continue;
-    }
-
-    // 12. Structural stop loss
-
-    const stopLoss = swingStop(
-      m5.candles,
-      direction,
-      m5.atr
-    );
-
-    const risk = direction === "BUY"
-      ? entry - stopLoss
-      : stopLoss - entry;
-
-    if (
-      !Number.isFinite(risk) ||
-      risk < m5.atr * CONFIG.MIN_RISK_ATR ||
-      risk > m5.atr * CONFIG.MAX_RISK_ATR
-    ) {
-      continue;
-    }
-
-    // 13. Dynamic reward targets
-
-    const takeProfit1 = direction === "BUY"
-      ? entry + risk * CONFIG.TP1_R
-      : entry - risk * CONFIG.TP1_R;
-
-    const takeProfit2 = direction === "BUY"
-      ? entry + risk * CONFIG.TP2_R
-      : entry - risk * CONFIG.TP2_R;
-
-    const rr = Math.abs(
-      takeProfit1 - entry
-    ) / risk;
-
-    if (rr < CONFIG.TP1_R) {
-      continue;
-    }
-
-    // 14. Strategy information
-
-    const strategy = [
-      "MARKET REGIME: " + m5Regime.regime,
-      "REGIME CONFIDENCE: " + m5Regime.confidence,
-      "H1 REGIME: " + h1Regime.regime,
-      "M15 REGIME: " + m15Regime.regime,
-      ...setup.reasons
-    ];
-
-    // 15. Final signal
-
-    return {
-      status: "SIGNAL",
-      reason:
-        "INTELLIGENCE 2.0 - HIGH QUALITY SETUP CONFIRMED",
-
-      signal: {
-        bot: "ELITEPIPS PRO",
-        symbol: "XAUUSD",
-        direction,
-
-        entry: roundPrice(entry),
-        stopLoss: roundPrice(stopLoss),
-
-        takeProfit1: roundPrice(takeProfit1),
-        takeProfit2: roundPrice(takeProfit2),
-
-        riskReward: Number(rr.toFixed(2)),
-        score: setup.score,
-
-        timeframe: "M5",
-        strategy,
-
-        createdAt: now
-      }
-    };
-  }
+  // 16. Final signal
 
   return {
-    status: "WAIT",
-    reason: "NO INTELLIGENCE 2.0 QUALITY SETUP"
+    status: "SIGNAL",
+    reason:
+      "INTELLIGENCE 2.0 - HIGH QUALITY SETUP CONFIRMED",
+
+    signal: {
+      bot: "ELITEPIPS PRO",
+      symbol: "XAUUSD",
+      direction,
+
+      entry: roundPrice(entry),
+      stopLoss: roundPrice(stopLoss),
+
+      takeProfit1: roundPrice(takeProfit1),
+      takeProfit2: roundPrice(takeProfit2),
+
+      riskReward: Number(riskReward.toFixed(2)),
+      score: setup.score,
+
+      timeframe: "M5",
+      strategy,
+
+      createdAt: now
+    }
   };
 }
