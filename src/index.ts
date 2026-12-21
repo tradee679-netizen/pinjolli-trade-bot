@@ -1,669 +1,892 @@
 
+/**
+ * ELITEPIPS BOT PREMIUM
+ * INTELLIGENCE 2.2
+ * QUANTUM GOLD ENGINE
+ *
+ * H1: Institutional Trend
+ * M15: Liquidity Sweep + Market Structure Shift
+ * M5: Displacement + Fair Value Gap Retracement
+ *
+ * XAUUSD | Manual MT5 ONLY
+ * TP1: 2.5R | TP2: 4R
+ *
+ * No guaranteed profits. No automatic trading.
+ */
+
 import {
-  generateSignal,
-  type Candle,
-  type Signal,
-  type EngineResult
-} from "./engine";
+  detectMarketRegime,
+  RegimeCandle
+} from "./regime";
 
-import { sendDiscordSignal } from "./discord";
-
-interface Env {
-  DISCORD_WEBHOOK_URL?: string;
-  SIGNAL_KV: KVNamespace;
-  ADMIN_TOKEN?: string;
-  BIQUOTE_BASE_URL?: string;
+export interface Candle {
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  isOpen?: boolean;
 }
 
-const CONFIG = {
-  BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  SYMBOL: "XAUUSD",
-  DEFAULT_BASE_URL: "https://biquote.io/api",
-  HISTORY_LIMIT: 50,
-  ANALYSIS_LIMIT: 50,
-  MAX_SPREAD: 0.75,
-  MIN_CANDLES: 120,
-  SIGNAL_TTL: 60 * 60 * 24 * 30,
-  DAILY_SIGNAL_LIMIT: 5
-};
+export type Direction = "BUY" | "SELL";
 
-type Timeframe = "1h" | "15m" | "5m";
+export interface Signal {
+  bot: "ELITEPIPS PRO";
+  symbol: "XAUUSD";
+  direction: Direction;
+  entry: number;
+  stopLoss: number;
+  takeProfit1: number;
+  takeProfit2: number;
+  riskReward: number;
+  score: number;
+  timeframe: "M5";
+  strategy: string[];
+  createdAt: number;
+}
 
-interface AnalysisRecord {
-  id: string;
-  timestamp: string;
-  symbol: string;
-  status: "SIGNAL" | "WAIT" | "ERROR";
-  timeframe: string;
+export interface EngineResult {
+  status: "SIGNAL" | "WAIT";
   reason: string;
-  spread?: number;
   signal?: Signal;
 }
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data, null, 2), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store"
-    }
-  });
+interface FVGZone {
+  direction: Direction;
+  low: number;
+  high: number;
+  index: number;
+  displacementIndex: number;
 }
 
-function getBaseUrl(env: Env): string {
-  return (
-    env.BIQUOTE_BASE_URL || CONFIG.DEFAULT_BASE_URL
-  ).replace(/\/+$/, "");
+interface SweepResult {
+  direction: Direction;
+  sweepIndex: number;
+  bosIndex: number;
+  swingLevel: number;
 }
 
-// Engine uses UNIX SECONDS, not milliseconds.
-function normalizeTime(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return Math.floor(value > 1e12 ? value / 1000 : value);
-  }
+const CONFIG = {
+  MIN_H1_CANDLES: 120,
+  MIN_M15_CANDLES: 120,
+  MIN_M5_CANDLES: 120,
 
-  if (typeof value === "string") {
-    const input = value.trim();
+  EMA_FAST: 20,
+  EMA_TREND: 50,
+  EMA_SLOW: 100,
 
-    if (!input) return 0;
+  ATR_PERIOD: 14,
+  RSI_PERIOD: 14,
+  ADX_PERIOD: 14,
 
-    if (/^\d+(\.\d+)?$/.test(input)) {
-      const numeric = Number(input);
+  MIN_H1_ADX: 18,
+  MIN_REGIME_CONFIDENCE: 50,
 
-      return Math.floor(
-        numeric > 1e12 ? numeric / 1000 : numeric
-      );
-    }
+  MAX_SPREAD: 0.75,
 
-    const parsed = Date.parse(input);
+  MAX_H1_AGE: 7200,
+  MAX_M15_AGE: 1800,
+  MAX_M5_AGE: 600,
 
-    return Number.isFinite(parsed)
-      ? Math.floor(parsed / 1000)
-      : 0;
-  }
+  MAX_FUTURE_CANDLE_SECONDS: 60,
 
-  return 0;
-}
+  MAX_ENTRY_DISTANCE_ATR: 0.65,
 
-function isTrue(value: unknown): boolean {
-  return (
-    value === true ||
-    value === 1 ||
-    value === "1" ||
-    value === "true"
-  );
-}
+  SWEEP_LOOKBACK: 12,
+  SWING_LOOKBACK: 12,
+  MAX_BOS_DELAY: 6,
 
-function extractArray(payload: any): any[] {
-  if (Array.isArray(payload)) return payload;
+  MIN_DISPLACEMENT_ATR: 0.55,
+  MIN_BODY_RATIO: 0.65,
 
-  const candidates = [
-    payload?.bars,
-    payload?.candles,
-    payload?.data,
-    payload?.ohlc,
-    payload?.result
-  ];
+  SL_ATR_BUFFER: 0.15,
+  MIN_RISK_ATR: 0.50,
+  MAX_RISK_ATR: 2.20,
 
-  for (const candidate of candidates) {
-    if (Array.isArray(candidate)) return candidate;
+  TP1_R: 2.5,
+  TP2_R: 4.0,
 
-    if (candidate && typeof candidate === "object") {
-      for (const key of [
-        "bars",
-        "candles",
-        "data",
-        "ohlc"
-      ]) {
-        if (Array.isArray(candidate[key])) {
-          return candidate[key];
-        }
-      }
-    }
-  }
+  MIN_SCORE: 85,
 
-  return [];
-}
+  FVG_LOOKBACK: 10,
+  MIN_FVG_ATR: 0.08
+};
 
-function parseCandle(row: any): Candle | null {
-  if (!row || typeof row !== "object") return null;
-
-  const time = normalizeTime(
-    row.openTime ??
-    row.time ??
-    row.timestamp ??
-    row.date ??
-    row.t
-  );
-
-  const open = Number(row.open ?? row.o);
-  const high = Number(row.high ?? row.h);
-  const low = Number(row.low ?? row.l);
-  const close = Number(row.close ?? row.c);
-
-  const volume = Number(
-    row.volume ?? row.tickVolume ?? 0
-  );
-
-  if (
-    !time ||
-    !Number.isFinite(open) ||
-    !Number.isFinite(high) ||
-    !Number.isFinite(low) ||
-    !Number.isFinite(close)
-  ) {
-    return null;
-  }
-
-  if (
-    open <= 0 ||
-    high <= 0 ||
-    low <= 0 ||
-    close <= 0 ||
-    high < low ||
-    high < Math.max(open, close) ||
-    low > Math.min(open, close)
-  ) {
-    return null;
-  }
-
+function wait(reason: string): EngineResult {
   return {
-    time,
-    open,
-    high,
-    low,
-    close,
-    volume: Number.isFinite(volume) ? volume : 0,
-    isOpen: isTrue(row.isOpen)
+    status: "WAIT",
+    reason
   };
 }
 
-async function fetchCandles(
-  env: Env,
-  timeframe: Timeframe
-): Promise<Candle[]> {
-  const url =
-    `${getBaseUrl(env)}/${CONFIG.SYMBOL}/ohlc` +
-    `?interval=${timeframe}&limit=250`;
-
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(12000)
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `Biquote ${timeframe} HTTP ${response.status}`
-    );
-  }
-
-  const payload: any = await response.json();
-  const rows = extractArray(payload);
-
-  if (!rows.length) {
-    throw new Error(
-      `Biquote returned no candle array for ${timeframe}`
-    );
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  const unique = new Map<number, Candle>();
-
-  for (const row of rows) {
-    const candle = parseCandle(row);
-
-    if (!candle || candle.isOpen) continue;
-    if (candle.time > now + 60) continue;
-
-    unique.set(candle.time, candle);
-  }
-
-  const candles = [...unique.values()].sort(
-    (a, b) => a.time - b.time
-  );
-
-  if (candles.length < CONFIG.MIN_CANDLES) {
-    throw new Error(
-      `${timeframe}: INSUFFICIENT VALID CANDLES ` +
-      `(${candles.length}/${CONFIG.MIN_CANDLES})`
-    );
-  }
-
-  const latest = candles[candles.length - 1];
-
-  const maxAge: Record<Timeframe, number> = {
-    "1h": 7200,
-    "15m": 1800,
-    "5m": 600
-  };
-
-  const ageSeconds = now - latest.time;
-
-  if (
-    ageSeconds < -60 ||
-    ageSeconds > maxAge[timeframe]
-  ) {
-    throw new Error(
-      `${timeframe}: STALE DATA (${Math.round(ageSeconds)}s)`
-    );
-  }
-
-  return candles;
+function validNumber(value: number): boolean {
+  return Number.isFinite(value);
 }
 
-async function fetchSpread(env: Env): Promise<number> {
-  const url =
-    `${getBaseUrl(env)}/${CONFIG.SYMBOL}?allowStale=false`;
-
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(10000)
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `Biquote price HTTP ${response.status}`
-    );
-  }
-
-  const payload: any = await response.json();
-
-  const bid = Number(
-    payload?.bid ?? payload?.data?.bid
-  );
-
-  const ask = Number(
-    payload?.ask ?? payload?.data?.ask
-  );
-
-  if (
-    !Number.isFinite(bid) ||
-    !Number.isFinite(ask) ||
-    bid <= 0 ||
-    ask <= 0 ||
-    ask < bid
-  ) {
-    throw new Error("INVALID BID/ASK DATA");
-  }
-
-  return Number((ask - bid).toFixed(3));
+function normalizeTimestamp(value: number): number {
+  return value > 1e12
+    ? Math.floor(value / 1000)
+    : value;
 }
 
-async function saveAnalysis(
-  env: Env,
-  record: AnalysisRecord
-): Promise<void> {
-  const key = `elite:analysis:${record.id}`;
-
-  await env.SIGNAL_KV.put(
-    key,
-    JSON.stringify(record),
-    { expirationTtl: CONFIG.SIGNAL_TTL }
-  );
-
-  const indexKey = "elite:analysis:index";
-
-  const existing =
-    await env.SIGNAL_KV.get<string[]>(indexKey, "json") || [];
-
-  const updated = [
-    record.id,
-    ...existing.filter(id => id !== record.id)
-  ].slice(0, CONFIG.ANALYSIS_LIMIT);
-
-  await env.SIGNAL_KV.put(
-    indexKey,
-    JSON.stringify(updated)
-  );
-}
-
-async function getAnalysisHistory(
-  env: Env
-): Promise<AnalysisRecord[]> {
-  const ids =
-    await env.SIGNAL_KV.get<string[]>(
-      "elite:analysis:index",
-      "json"
-    ) || [];
-
-  const records: AnalysisRecord[] = [];
-
-  for (const id of ids) {
-    const record =
-      await env.SIGNAL_KV.get<AnalysisRecord>(
-        `elite:analysis:${id}`,
-        "json"
-      );
-
-    if (record) records.push(record);
-  }
-
-  return records;
-}
-
-async function saveSignal(
-  env: Env,
-  signal: Signal
-): Promise<void> {
-  const historyKey = "elite:signals:history";
-
-  const existing =
-    await env.SIGNAL_KV.get<Signal[]>(historyKey, "json") || [];
-
-  const updated = [
-    signal,
-    ...existing.filter(
-      item =>
-        !(
-          item.direction === signal.direction &&
-          item.createdAt === signal.createdAt
-        )
+function cleanCandles(input: Candle[]): Candle[] {
+  return input
+    .filter(c =>
+      validNumber(c.timestamp) &&
+      validNumber(c.open) &&
+      validNumber(c.high) &&
+      validNumber(c.low) &&
+      validNumber(c.close) &&
+      c.open > 0 &&
+      c.high > 0 &&
+      c.low > 0 &&
+      c.close > 0 &&
+      c.high >= Math.max(c.open, c.close) &&
+      c.low <= Math.min(c.open, c.close) &&
+      c.high >= c.low &&
+      c.isOpen !== true
     )
-  ].slice(0, CONFIG.HISTORY_LIMIT);
-
-  await env.SIGNAL_KV.put(
-    historyKey,
-    JSON.stringify(updated)
-  );
-
-  await env.SIGNAL_KV.put(
-    "elite:latest",
-    JSON.stringify(signal)
-  );
+    .map(c => ({
+      ...c,
+      timestamp: normalizeTimestamp(c.timestamp)
+    }))
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .filter((c, i, arr) =>
+      i === 0 ||
+      c.timestamp !== arr[i - 1].timestamp
+    );
 }
 
-function getUtcDay(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+function ema(values: number[], period: number): number {
+  if (values.length < period) return NaN;
 
-async function canSendDailySignal(
-  env: Env
-): Promise<boolean> {
-  const key = `elite:daily:${getUtcDay()}`;
+  const multiplier = 2 / (period + 1);
 
-  const count =
-    await env.SIGNAL_KV.get<number>(key, "json") || 0;
+  let result =
+    values.slice(0, period).reduce((a, b) => a + b, 0) /
+    period;
 
-  return count < CONFIG.DAILY_SIGNAL_LIMIT;
-}
-
-async function registerDailySignal(
-  env: Env
-): Promise<void> {
-  const key = `elite:daily:${getUtcDay()}`;
-
-  const count =
-    await env.SIGNAL_KV.get<number>(key, "json") || 0;
-
-  await env.SIGNAL_KV.put(
-    key,
-    JSON.stringify(count + 1),
-    { expirationTtl: 60 * 60 * 48 }
-  );
-}
-
-function signalFingerprint(signal: Signal): string {
-  return [
-    signal.symbol,
-    signal.direction,
-    signal.timeframe,
-    signal.entry.toFixed(2),
-    signal.stopLoss.toFixed(2),
-    signal.createdAt
-  ].join(":");
-}
-
-async function processEngineResult(
-  env: Env,
-  result: EngineResult,
-  spread: number
-): Promise<void> {
-  const timestamp = new Date().toISOString();
-  const id = `${Date.now()}-${crypto.randomUUID()}`;
-
-  if (result.status !== "SIGNAL" || !result.signal) {
-    await saveAnalysis(env, {
-      id,
-      timestamp,
-      symbol: CONFIG.SYMBOL,
-      status: "WAIT",
-      timeframe: "M5",
-      reason: result.reason,
-      spread
-    });
-
-    return;
+  for (let i = period; i < values.length; i++) {
+    result =
+      values[i] * multiplier +
+      result * (1 - multiplier);
   }
 
-  const signal = result.signal;
-  const fingerprint = signalFingerprint(signal);
-  const dedupeKey = `elite:dedupe:${fingerprint}`;
+  return result;
+}
 
-  const alreadySent =
-    await env.SIGNAL_KV.get(dedupeKey);
+function atr(candles: Candle[], period = CONFIG.ATR_PERIOD): number {
+  if (candles.length < period + 1) return NaN;
 
-  if (alreadySent) {
-    await saveAnalysis(env, {
-      id,
-      timestamp,
-      symbol: CONFIG.SYMBOL,
-      status: "WAIT",
-      timeframe: "M5",
-      reason: "DUPLICATE SIGNAL BLOCKED",
-      spread
-    });
+  const tr: number[] = [];
 
-    return;
+  for (let i = 1; i < candles.length; i++) {
+    const c = candles[i];
+    const p = candles[i - 1];
+
+    tr.push(Math.max(
+      c.high - c.low,
+      Math.abs(c.high - p.close),
+      Math.abs(c.low - p.close)
+    ));
   }
 
-  if (!(await canSendDailySignal(env))) {
-    await saveAnalysis(env, {
-      id,
-      timestamp,
-      symbol: CONFIG.SYMBOL,
-      status: "WAIT",
-      timeframe: "M5",
-      reason: "DAILY SIGNAL LIMIT REACHED",
-      spread
-    });
+  let value =
+    tr.slice(0, period).reduce((a, b) => a + b, 0) /
+    period;
 
-    return;
+  for (let i = period; i < tr.length; i++) {
+    value = (value * (period - 1) + tr[i]) / period;
   }
 
-  await env.SIGNAL_KV.put(
-    dedupeKey,
-    "sent",
-    { expirationTtl: CONFIG.SIGNAL_TTL }
+  return value;
+}
+
+function rsi(values: number[], period = CONFIG.RSI_PERIOD): number {
+  if (values.length < period + 1) return NaN;
+
+  let gains = 0;
+  let losses = 0;
+
+  for (let i = 1; i <= period; i++) {
+    const change = values[i] - values[i - 1];
+
+    if (change > 0) gains += change;
+    else losses += Math.abs(change);
+  }
+
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
+
+  for (let i = period + 1; i < values.length; i++) {
+    const change = values[i] - values[i - 1];
+
+    avgGain =
+      (avgGain * (period - 1) + Math.max(change, 0)) /
+      period;
+
+    avgLoss =
+      (avgLoss * (period - 1) + Math.max(-change, 0)) /
+      period;
+  }
+
+  if (avgLoss === 0) return 100;
+
+  const rs = avgGain / avgLoss;
+
+  return 100 - 100 / (1 + rs);
+}
+
+function adx(candles: Candle[], period = CONFIG.ADX_PERIOD): number {
+  if (candles.length < period * 2 + 1) return NaN;
+
+  const tr: number[] = [];
+  const plusDM: number[] = [];
+  const minusDM: number[] = [];
+
+  for (let i = 1; i < candles.length; i++) {
+    const current = candles[i];
+    const previous = candles[i - 1];
+
+    const up = current.high - previous.high;
+    const down = previous.low - current.low;
+
+    tr.push(Math.max(
+      current.high - current.low,
+      Math.abs(current.high - previous.close),
+      Math.abs(current.low - previous.close)
+    ));
+
+    plusDM.push(up > down && up > 0 ? up : 0);
+    minusDM.push(down > up && down > 0 ? down : 0);
+  }
+
+  let smoothTR = tr.slice(0, period).reduce((a, b) => a + b, 0);
+  let smoothPlus = plusDM.slice(0, period).reduce((a, b) => a + b, 0);
+  let smoothMinus = minusDM.slice(0, period).reduce((a, b) => a + b, 0);
+
+  const dx: number[] = [];
+
+  for (let i = period - 1; i < tr.length; i++) {
+    if (i >= period) {
+      smoothTR = smoothTR - smoothTR / period + tr[i];
+      smoothPlus = smoothPlus - smoothPlus / period + plusDM[i];
+      smoothMinus = smoothMinus - smoothMinus / period + minusDM[i];
+    }
+
+    if (smoothTR <= 0) {
+      dx.push(0);
+      continue;
+    }
+
+    const plusDI = smoothPlus / smoothTR * 100;
+    const minusDI = smoothMinus / smoothTR * 100;
+    const total = plusDI + minusDI;
+
+    dx.push(
+      total <= 0
+        ? 0
+        : Math.abs(plusDI - minusDI) / total * 100
+    );
+  }
+
+  if (dx.length < period) return NaN;
+
+  let result =
+    dx.slice(0, period).reduce((a, b) => a + b, 0) /
+    period;
+
+  for (let i = period; i < dx.length; i++) {
+    result = (result * (period - 1) + dx[i]) / period;
+  }
+
+  return result;
+}
+
+function highest(
+  candles: Candle[],
+  start: number,
+  end: number
+): number {
+  return Math.max(...candles.slice(start, end).map(c => c.high));
+}
+
+function lowest(
+  candles: Candle[],
+  start: number,
+  end: number
+): number {
+  return Math.min(...candles.slice(start, end).map(c => c.low));
+}
+
+function detectH1Direction(
+  candles: Candle[]
+): Direction | null {
+  const closes = candles.map(c => c.close);
+
+  const fast = ema(closes, CONFIG.EMA_FAST);
+  const trend = ema(closes, CONFIG.EMA_TREND);
+  const slow = ema(closes, CONFIG.EMA_SLOW);
+
+  const previousTrend = ema(
+    closes.slice(0, -5),
+    CONFIG.EMA_TREND
   );
 
-  await registerDailySignal(env);
-  await saveSignal(env, signal);
+  const strength = adx(candles);
 
-  await saveAnalysis(env, {
-    id,
-    timestamp,
-    symbol: CONFIG.SYMBOL,
-    status: "SIGNAL",
-    timeframe: "M5",
-    reason: result.reason,
-    spread,
-    signal
-  });
+  if (
+    ![fast, trend, slow, previousTrend, strength].every(validNumber)
+  ) {
+    return null;
+  }
 
-  // Correct DiscordConfig object is passed here.
-  if (env.DISCORD_WEBHOOK_URL) {
-    try {
-      const discordResult = await sendDiscordSignal(
-        {
-          DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL
-        },
-        signal
-      );
+  const bullish =
+    fast > trend &&
+    trend > slow &&
+    closes[closes.length - 1] > trend &&
+    trend > previousTrend &&
+    strength >= CONFIG.MIN_H1_ADX;
 
-      if (!discordResult.success) {
-        console.error(
-          "Discord notification failed:",
-          discordResult.message
-        );
+  const bearish =
+    fast < trend &&
+    trend < slow &&
+    closes[closes.length - 1] < trend &&
+    trend < previousTrend &&
+    strength >= CONFIG.MIN_H1_ADX;
+
+  if (bullish) return "BUY";
+  if (bearish) return "SELL";
+
+  return null;
+}
+
+function detectSweepAndBOS(
+  candles: Candle[],
+  direction: Direction
+): SweepResult | null {
+  const lastIndex = candles.length - 1;
+
+  const start = Math.max(
+    CONFIG.SWING_LOOKBACK,
+    lastIndex - CONFIG.SWEEP_LOOKBACK - CONFIG.MAX_BOS_DELAY
+  );
+
+  for (let sweepIndex = lastIndex - 1; sweepIndex >= start; sweepIndex--) {
+    const swingStart = Math.max(
+      0,
+      sweepIndex - CONFIG.SWING_LOOKBACK
+    );
+
+    const swingEnd = sweepIndex;
+
+    if (swingEnd - swingStart < 5) continue;
+
+    const swingHigh = highest(candles, swingStart, swingEnd);
+    const swingLow = lowest(candles, swingStart, swingEnd);
+
+    const sweep = candles[sweepIndex];
+
+    const validSweep =
+      direction === "BUY"
+        ? sweep.low < swingLow && sweep.close > swingLow
+        : sweep.high > swingHigh && sweep.close < swingHigh;
+
+    if (!validSweep) continue;
+
+    const bosEnd = Math.min(
+      lastIndex,
+      sweepIndex + CONFIG.MAX_BOS_DELAY
+    );
+
+    for (let bosIndex = sweepIndex + 1; bosIndex <= bosEnd; bosIndex++) {
+      const bos = candles[bosIndex];
+
+      const confirmed =
+        direction === "BUY"
+          ? bos.close > swingHigh
+          : bos.close < swingLow;
+
+      if (confirmed) {
+        return {
+          direction,
+          sweepIndex,
+          bosIndex,
+          swingLevel: direction === "BUY" ? swingHigh : swingLow
+        };
       }
-    } catch (error) {
-      console.error("Discord signal error:", error);
     }
   }
+
+  return null;
 }
 
-async function runEngine(env: Env): Promise<unknown> {
-  try {
-    const [h1, m15, m5, spread] = await Promise.all([
-      fetchCandles(env, "1h"),
-      fetchCandles(env, "15m"),
-      fetchCandles(env, "5m"),
-      fetchSpread(env)
-    ]);
+function findDisplacement(
+  candles: Candle[],
+  direction: Direction,
+  afterTimestamp: number,
+  currentATR: number
+): number {
+  for (let i = candles.length - 2; i >= 2; i--) {
+    const c = candles[i];
 
-    if (spread > CONFIG.MAX_SPREAD) {
-      const record: AnalysisRecord = {
-        id: `${Date.now()}-${crypto.randomUUID()}`,
-        timestamp: new Date().toISOString(),
-        symbol: CONFIG.SYMBOL,
-        status: "WAIT",
-        timeframe: "M5",
-        reason: `SPREAD TOO HIGH: ${spread}`,
-        spread
-      };
+    if (c.timestamp <= afterTimestamp) continue;
 
-      await saveAnalysis(env, record);
-      return record;
+    const range = c.high - c.low;
+    const body = Math.abs(c.close - c.open);
+
+    if (range <= 0) continue;
+
+    const bodyRatio = body / range;
+    const bodySize = body / currentATR;
+
+    const bullishClosePosition =
+      (c.close - c.low) / range;
+
+    const bearishClosePosition =
+      (c.high - c.close) / range;
+
+    const valid =
+      direction === "BUY"
+        ? c.close > c.open &&
+          bodySize >= CONFIG.MIN_DISPLACEMENT_ATR &&
+          bodyRatio >= CONFIG.MIN_BODY_RATIO &&
+          bullishClosePosition >= 0.75
+        : c.close < c.open &&
+          bodySize >= CONFIG.MIN_DISPLACEMENT_ATR &&
+          bodyRatio >= CONFIG.MIN_BODY_RATIO &&
+          bearishClosePosition >= 0.75;
+
+    if (valid) return i;
+  }
+
+  return -1;
+}
+
+function findFVG(
+  candles: Candle[],
+  direction: Direction,
+  displacementIndex: number,
+  currentATR: number
+): FVGZone | null {
+  const start = Math.max(
+    2,
+    displacementIndex - 1
+  );
+
+  const end = Math.min(
+    candles.length - 1,
+    displacementIndex + CONFIG.FVG_LOOKBACK
+  );
+
+  for (let i = start; i <= end; i++) {
+    const first = candles[i - 2];
+    const middle = candles[i - 1];
+    const third = candles[i];
+
+    if (middle.timestamp < candles[displacementIndex].timestamp) {
+      continue;
     }
 
-    const result = generateSignal({
-      h1,
-      m15,
-      m5,
-      spread
-    });
+    const body = Math.abs(middle.close - middle.open);
+    const range = middle.high - middle.low;
 
-    await processEngineResult(env, result, spread);
-
-    return {
-      status: result.status,
-      reason: result.reason,
-      spread,
-      signal: result.signal || null
-    };
-  } catch (error) {
-    const record: AnalysisRecord = {
-      id: `${Date.now()}-${crypto.randomUUID()}`,
-      timestamp: new Date().toISOString(),
-      symbol: CONFIG.SYMBOL,
-      status: "ERROR",
-      timeframe: "M5",
-      reason:
-        error instanceof Error
-          ? error.message
-          : "UNKNOWN ENGINE ERROR"
-    };
-
-    await saveAnalysis(env, record);
-    console.error("Engine error:", error);
-
-    return record;
-  }
-}
-
-async function handleRequest(
-  request: Request,
-  env: Env
-): Promise<Response> {
-  const url = new URL(request.url);
-  const path = url.pathname;
-
-  if (path === "/health") {
-    return json({
-      status: "online",
-      bot: CONFIG.BOT_NAME,
-      symbol: CONFIG.SYMBOL,
-      provider: "Biquote",
-      mode: "MANUAL MT5",
-      discord: Boolean(env.DISCORD_WEBHOOK_URL),
-      kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - ULTRA SELECTIVE",
-      timeframes: ["H1", "M15", "M5"],
-      dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT
-    });
-  }
-
-  if (path === "/api/signal") {
-    const latest =
-      await env.SIGNAL_KV.get<Signal>(
-        "elite:latest",
-        "json"
-      );
-
-    return json({
-      status: latest ? "SIGNAL" : "WAIT",
-      signal: latest
-    });
-  }
-
-  if (path === "/api/history") {
-    const history =
-      await env.SIGNAL_KV.get<Signal[]>(
-        "elite:signals:history",
-        "json"
-      ) || [];
-
-    return json(history);
-  }
-
-  if (path === "/api/analysis-history") {
-    return json(await getAnalysisHistory(env));
-  }
-
-  if (path === "/api/run" && request.method === "POST") {
-    const authorization =
-      request.headers.get("Authorization");
+    if (range <= 0 || body / range < CONFIG.MIN_BODY_RATIO) {
+      continue;
+    }
 
     if (
-      !env.ADMIN_TOKEN ||
-      authorization !== `Bearer ${env.ADMIN_TOKEN}`
-    ) {
-      return json({ error: "UNAUTHORIZED" }, 401);
+      direction === "BUY" &&
+      middle.close <= middle.open
+    ) continue;
+
+    if (
+      direction === "SELL" &&
+      middle.close >= middle.open
+    ) continue;
+
+    let low: number;
+    let high: number;
+
+    if (direction === "BUY") {
+      if (third.low <= first.high) continue;
+
+      low = first.high;
+      high = third.low;
+    } else {
+      if (third.high >= first.low) continue;
+
+      low = third.high;
+      high = first.low;
     }
 
-    return json(await runEngine(env));
+    if (high - low < currentATR * CONFIG.MIN_FVG_ATR) {
+      continue;
+    }
+
+    return {
+      direction,
+      low,
+      high,
+      index: i,
+      displacementIndex
+    };
   }
 
-  return json({ error: "NOT FOUND" }, 404);
+  return null;
 }
 
-export default {
-  async fetch(
-    request: Request,
-    env: Env
-  ): Promise<Response> {
-    try {
-      return await handleRequest(request, env);
-    } catch (error) {
-      console.error("Request error:", error);
+function validateRetracement(
+  candles: Candle[],
+  zone: FVGZone,
+  currentATR: number
+): boolean {
+  const last = candles[candles.length - 1];
 
-      return json(
-        {
-          error:
-            error instanceof Error
-              ? error.message
-              : "INTERNAL SERVER ERROR"
-        },
-        500
-      );
-    }
-  },
+  const intersects =
+    last.low <= zone.high &&
+    last.high >= zone.low;
 
-  async scheduled(
-    _event: ScheduledController,
-    env: Env,
-    ctx: ExecutionContext
-  ): Promise<void> {
-    ctx.waitUntil(runEngine(env));
+  if (!intersects) return false;
+
+  // Reject a close that fully invalidates the FVG.
+  if (
+    zone.direction === "BUY" &&
+    last.close < zone.low
+  ) return false;
+
+  if (
+    zone.direction === "SELL" &&
+    last.close > zone.high
+  ) return false;
+
+  const midpoint = (zone.low + zone.high) / 2;
+
+  return Math.abs(last.close - midpoint) <=
+    currentATR * CONFIG.MAX_ENTRY_DISTANCE_ATR;
+}
+
+function calculateScore(
+  direction: Direction,
+  h1: Candle[],
+  m5: Candle[],
+  sweep: SweepResult,
+  displacementIndex: number,
+  zone: FVGZone
+): number {
+  const h1Closes = h1.map(c => c.close);
+  const h1Fast = ema(h1Closes, CONFIG.EMA_FAST);
+  const h1Slow = ema(h1Closes, CONFIG.EMA_SLOW);
+
+  const m5Closes = m5.map(c => c.close);
+  const m5RSI = rsi(m5Closes);
+  const m5ADX = adx(m5);
+
+  let score = 0;
+
+  // Higher timeframe alignment.
+  if (
+    direction === "BUY"
+      ? h1Fast > h1Slow
+      : h1Fast < h1Slow
+  ) score += 20;
+
+  // Confirmed M15 liquidity sweep.
+  if (sweep.sweepIndex < sweep.bosIndex) score += 20;
+
+  // Confirmed structure break.
+  if (sweep.bosIndex > sweep.sweepIndex) score += 15;
+
+  // M5 displacement.
+  if (displacementIndex >= 0) score += 15;
+
+  // FVG identified.
+  if (zone.high > zone.low) score += 15;
+
+  // Directional strength.
+  if (validNumber(m5ADX) && m5ADX >= 16) score += 10;
+
+  // RSI must not be extremely extended.
+  if (
+    validNumber(m5RSI) &&
+    (direction === "BUY"
+      ? m5RSI >= 45 && m5RSI <= 72
+      : m5RSI >= 28 && m5RSI <= 55)
+  ) score += 5;
+
+  return score;
+}
+
+function getNowSeconds(now?: number): number {
+  if (now === undefined) {
+    return Math.floor(Date.now() / 1000);
   }
-};
+
+  return normalizeTimestamp(now);
+}
+
+function validateFreshness(
+  candles: Candle[],
+  maxAge: number,
+  now: number,
+  label: string
+): string | null {
+  const latest = candles[candles.length - 1];
+
+  const age = now - latest.timestamp;
+
+  if (age < -CONFIG.MAX_FUTURE_CANDLE_SECONDS) {
+    return `${label}: FUTURE CANDLE DATA`;
+  }
+
+  if (age > maxAge) {
+    return `${label}: STALE DATA (${Math.round(age)}s)`;
+  }
+
+  return null;
+}
+
+export function generateSignal(input: {
+  h1: Candle[];
+  m15: Candle[];
+  m5: Candle[];
+  spread: number;
+  now?: number;
+}): EngineResult {
+  const now = getNowSeconds(input.now);
+
+  if (
+    !validNumber(input.spread) ||
+    input.spread < 0
+  ) {
+    return wait("INVALID SPREAD DATA");
+  }
+
+  if (input.spread > CONFIG.MAX_SPREAD) {
+    return wait("SPREAD ABOVE MAXIMUM LIMIT");
+  }
+
+  const h1 = cleanCandles(input.h1);
+  const m15 = cleanCandles(input.m15);
+  const m5 = cleanCandles(input.m5);
+
+  if (
+    h1.length < CONFIG.MIN_H1_CANDLES ||
+    m15.length < CONFIG.MIN_M15_CANDLES ||
+    m5.length < CONFIG.MIN_M5_CANDLES
+  ) {
+    return wait("INSUFFICIENT CANDLE DATA");
+  }
+
+  const h1Stale = validateFreshness(
+    h1,
+    CONFIG.MAX_H1_AGE,
+    now,
+    "H1"
+  );
+
+  if (h1Stale) return wait(h1Stale);
+
+  const m15Stale = validateFreshness(
+    m15,
+    CONFIG.MAX_M15_AGE,
+    now,
+    "M15"
+  );
+
+  if (m15Stale) return wait(m15Stale);
+
+  const m5Stale = validateFreshness(
+    m5,
+    CONFIG.MAX_M5_AGE,
+    now,
+    "M5"
+  );
+
+  if (m5Stale) return wait(m5Stale);
+
+  const h1Regime = detectMarketRegime(
+    h1 as RegimeCandle[]
+  );
+
+  const m15Regime = detectMarketRegime(
+    m15 as RegimeCandle[]
+  );
+
+  const m5Regime = detectMarketRegime(
+    m5 as RegimeCandle[]
+  );
+
+  // Keep the volatility safety filter on every timeframe.
+  if (
+    h1Regime.regime === "HIGH_VOLATILITY" ||
+    m15Regime.regime === "HIGH_VOLATILITY" ||
+    m5Regime.regime === "HIGH_VOLATILITY"
+  ) {
+    return wait("HIGH VOLATILITY - TRADE BLOCKED");
+  }
+
+  // H1 must establish the main directional regime.
+  // M15 is deliberately NOT required to be TREND.
+  if (
+    h1Regime.regime !== "TREND" ||
+    !h1Regime.allowTrading ||
+    h1Regime.confidence < CONFIG.MIN_REGIME_CONFIDENCE
+  ) {
+    return wait("H1 TREND REGIME NOT CONFIRMED");
+  }
+
+  const direction = detectH1Direction(h1);
+
+  if (!direction) {
+    return wait("H1 DIRECTIONAL ALIGNMENT NOT CONFIRMED");
+  }
+
+  const currentM5ATR = atr(m5);
+
+  if (
+    !validNumber(currentM5ATR) ||
+    currentM5ATR <= 0
+  ) {
+    return wait("INVALID M5 ATR");
+  }
+
+  const sweep = detectSweepAndBOS(
+    m15,
+    direction
+  );
+
+  if (!sweep) {
+    return wait("M15 LIQUIDITY SWEEP + BOS NOT CONFIRMED");
+  }
+
+  const bosTimestamp = m15[sweep.bosIndex].timestamp;
+
+  const displacementIndex = findDisplacement(
+    m5,
+    direction,
+    bosTimestamp,
+    currentM5ATR
+  );
+
+  if (displacementIndex < 0) {
+    return wait("M5 DISPLACEMENT NOT CONFIRMED");
+  }
+
+  const zone = findFVG(
+    m5,
+    direction,
+    displacementIndex,
+    currentM5ATR
+  );
+
+  if (!zone) {
+    return wait("VALID M5 FAIR VALUE GAP NOT FOUND");
+  }
+
+  if (!validateRetracement(m5, zone, currentM5ATR)) {
+    return wait("WAITING FOR VALID FVG RETRACEMENT");
+  }
+
+  const entry = (zone.low + zone.high) / 2;
+
+  const latestM5 = m5[m5.length - 1];
+
+  const structureStart = Math.max(
+    0,
+    m5.length - CONFIG.SWING_LOOKBACK
+  );
+
+  const structureLow = lowest(
+    m5,
+    structureStart,
+    m5.length
+  );
+
+  const structureHigh = highest(
+    m5,
+    structureStart,
+    m5.length
+  );
+
+  const stopLoss =
+    direction === "BUY"
+      ? structureLow - currentM5ATR * CONFIG.SL_ATR_BUFFER
+      : structureHigh + currentM5ATR * CONFIG.SL_ATR_BUFFER;
+
+  const risk = Math.abs(entry - stopLoss);
+
+  if (!validNumber(risk) || risk <= 0) {
+    return wait("INVALID STOP LOSS DISTANCE");
+  }
+
+  const riskATR = risk / currentM5ATR;
+
+  if (
+    riskATR < CONFIG.MIN_RISK_ATR ||
+    riskATR > CONFIG.MAX_RISK_ATR
+  ) {
+    return wait("STOP LOSS DISTANCE OUTSIDE RISK LIMIT");
+  }
+
+  const distance = Math.abs(latestM5.close - entry);
+
+  if (distance > currentM5ATR * CONFIG.MAX_ENTRY_DISTANCE_ATR) {
+    return wait("ENTRY PRICE TOO FAR FROM FVG");
+  }
+
+  const takeProfit1 =
+    direction === "BUY"
+      ? entry + risk * CONFIG.TP1_R
+      : entry - risk * CONFIG.TP1_R;
+
+  const takeProfit2 =
+    direction === "BUY"
+      ? entry + risk * CONFIG.TP2_R
+      : entry - risk * CONFIG.TP2_R;
+
+  const score = calculateScore(
+    direction,
+    h1,
+    m5,
+    sweep,
+    displacementIndex,
+    zone
+  );
+
+  if (score < CONFIG.MIN_SCORE) {
+    return wait(`SETUP QUALITY BELOW MINIMUM (${score}/100)`);
+  }
+
+  const decimals = 2;
+
+  const signal: Signal = {
+    bot: "ELITEPIPS PRO",
+    symbol: "XAUUSD",
+    direction,
+    entry: Number(entry.toFixed(decimals)),
+    stopLoss: Number(stopLoss.toFixed(decimals)),
+    takeProfit1: Number(takeProfit1.toFixed(decimals)),
+    takeProfit2: Number(takeProfit2.toFixed(decimals)),
+    riskReward: CONFIG.TP2_R,
+    score,
+    timeframe: "M5",
+    strategy: [
+      "H1 INSTITUTIONAL TREND",
+      "M15 LIQUIDITY SWEEP",
+      "M15 MARKET STRUCTURE SHIFT",
+      "M5 DISPLACEMENT",
+      "M5 FAIR VALUE GAP RETRACEMENT",
+      "RISK MANAGEMENT",
+      "TP1 2.5R",
+      "TP2 4R"
+    ],
+    createdAt: now
+  };
+
+  return {
+    status: "SIGNAL",
+    reason: "QUANTUM GOLD SETUP CONFIRMED",
+    signal
+  };
+}
