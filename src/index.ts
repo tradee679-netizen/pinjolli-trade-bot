@@ -4,12 +4,16 @@
  * INTELLIGENCE 2.0
  * PROFESSIONAL MAIN WORKER
  *
- * Instrument: XAUUSD
- * Execution: MANUAL MT5 ONLY
- * Timeframes: H1 / M15 / M5
+ * XAUUSD | H1 / M15 / M5
+ * MANUAL MT5 EXECUTION ONLY
  */
 
-import { generateSignal, type Candle } from "./engine";
+import {
+  generateSignal,
+  type Candle,
+  type Signal
+} from "./engine";
+
 import { sendDiscordSignal } from "./discord";
 
 interface Env {
@@ -39,78 +43,74 @@ interface AnalysisRecord {
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
   SYMBOL: "XAUUSD",
-  TIMEFRAMES: ["H1", "M15", "M5"],
   HISTORY_LIMIT: 50,
   ANALYSIS_LIMIT: 50,
-  DAILY_LIMIT: 20,
   SPREAD_LIMIT: 0.75,
-  DEFAULT_BASE_URL: "https://biquote.io/api",
+  BASE_URL: "https://biquote.io/api"
 };
 
-const json = (data: unknown, status = 200): Response =>
-  new Response(JSON.stringify(data, null, 2), {
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
-      "Access-Control-Allow-Origin": "*",
-    },
+      "Access-Control-Allow-Origin": "*"
+    }
   });
+}
 
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+function getError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
-function makeId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+function createId(): string {
+  return `${Date.now()}-${crypto.randomUUID()}`;
 }
 
 async function saveAnalysis(
   env: Env,
-  record: Omit<AnalysisRecord, "id" | "timestamp">
+  data: Omit<AnalysisRecord, "id" | "timestamp">
 ): Promise<void> {
-  const id = makeId();
-
-  const analysis: AnalysisRecord = {
-    id,
+  const record: AnalysisRecord = {
+    id: createId(),
     timestamp: new Date().toISOString(),
-    ...record,
+    ...data
   };
 
   await env.SIGNAL_KV.put(
-    `elite:analysis:${id}`,
-    JSON.stringify(analysis),
+    `elite:analysis:${record.id}`,
+    JSON.stringify(record),
     { expirationTtl: 2592000 }
   );
 
   await env.SIGNAL_KV.put(
     "elite:latest",
-    JSON.stringify(analysis),
+    JSON.stringify(record),
     { expirationTtl: 2592000 }
   );
 
-  const indexKey = "elite:analysis:index";
-  const previous = await env.SIGNAL_KV.get<string[]>(indexKey, "json") ?? [];
+  const index = await env.SIGNAL_KV.get<string[]>(
+    "elite:analysis:index",
+    "json"
+  ) ?? [];
 
-  const updated = [id, ...previous.filter((item) => item !== id)]
-    .slice(0, CONFIG.ANALYSIS_LIMIT);
-
-  await env.SIGNAL_KV.put(indexKey, JSON.stringify(updated));
+  await env.SIGNAL_KV.put(
+    "elite:analysis:index",
+    JSON.stringify([record.id, ...index].slice(0, CONFIG.ANALYSIS_LIMIT))
+  );
 }
 
-async function saveSignal(env: Env, signal: unknown): Promise<void> {
-  const key = "elite:signals:history";
-  const previous = await env.SIGNAL_KV.get<unknown[]>(key, "json") ?? [];
-
-  const updated = [signal, ...previous].slice(0, CONFIG.HISTORY_LIMIT);
-
-  await env.SIGNAL_KV.put(key, JSON.stringify(updated));
-}
-
-async function getHistory(env: Env): Promise<unknown[]> {
-  return await env.SIGNAL_KV.get<unknown[]>(
+async function saveSignal(env: Env, signal: Signal): Promise<void> {
+  const history = await env.SIGNAL_KV.get<Signal[]>(
     "elite:signals:history",
     "json"
   ) ?? [];
+
+  await env.SIGNAL_KV.put(
+    "elite:signals:history",
+    JSON.stringify([signal, ...history].slice(0, CONFIG.HISTORY_LIMIT))
+  );
 }
 
 async function getAnalysisHistory(env: Env): Promise<AnalysisRecord[]> {
@@ -119,18 +119,18 @@ async function getAnalysisHistory(env: Env): Promise<AnalysisRecord[]> {
     "json"
   ) ?? [];
 
-  const results: AnalysisRecord[] = [];
+  const records: AnalysisRecord[] = [];
 
-  for (const id of ids.slice(0, CONFIG.ANALYSIS_LIMIT)) {
+  for (const id of ids) {
     const record = await env.SIGNAL_KV.get<AnalysisRecord>(
       `elite:analysis:${id}`,
       "json"
     );
 
-    if (record) results.push(record);
+    if (record) records.push(record);
   }
 
-  return results;
+  return records;
 }
 
 async function fetchCandles(
@@ -138,20 +138,19 @@ async function fetchCandles(
   timeframe: string
 ): Promise<Candle[]> {
   const base = (
-    env.BIQUOTE_BASE_URL || CONFIG.DEFAULT_BASE_URL
+    env.BIQUOTE_BASE_URL || CONFIG.BASE_URL
   ).replace(/\/$/, "");
 
-  const url = `${base}/${CONFIG.SYMBOL}/ohlc?interval=${timeframe}&limit=250`;
-
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(15000),
-  });
+  const response = await fetch(
+    `${base}/${CONFIG.SYMBOL}/ohlc?interval=${timeframe}&limit=250`,
+    {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15000)
+    }
+  );
 
   if (!response.ok) {
-    throw new Error(
-      `BIQUOTE ${timeframe} HTTP ${response.status}`
-    );
+    throw new Error(`BIQUOTE ${timeframe}: HTTP ${response.status}`);
   }
 
   const payload: unknown = await response.json();
@@ -163,20 +162,18 @@ async function fetchCandles(
   } else if (payload && typeof payload === "object") {
     const data = payload as Record<string, unknown>;
 
-    if (Array.isArray(data.candles)) rows = data.candles;
-    else if (Array.isArray(data.data)) rows = data.data;
-    else if (Array.isArray(data.ohlc)) rows = data.ohlc;
-    else if (Array.isArray(data.result)) rows = data.result;
+    for (const key of ["candles", "data", "ohlc", "result"]) {
+      if (Array.isArray(data[key])) {
+        rows = data[key] as unknown[];
+        break;
+      }
+    }
   }
 
-  if (rows.length < 220) {
-    throw new Error(
-      `INSUFFICIENT ${timeframe} CANDLES: ${rows.length}/220`
-    );
-  }
+  const candles: Candle[] = [];
 
-  const candles = rows.map((item): Candle | null => {
-    if (!item || typeof item !== "object") return null;
+  for (const item of rows) {
+    if (!item || typeof item !== "object") continue;
 
     const row = item as Record<string, unknown>;
 
@@ -200,42 +197,40 @@ async function fetchCandles(
       !Number.isFinite(low) ||
       !Number.isFinite(close) ||
       !Number.isFinite(time) ||
-      high < low ||
-      high < Math.max(open, close) ||
-      low > Math.min(open, close)
+      high < low
     ) {
-      return null;
+      continue;
     }
 
-    return {
+    candles.push({
       open,
       high,
       low,
       close,
-      volume: Number.isFinite(volume) ? volume : 0,
-      time,
-    } as Candle;
-  }).filter((item): item is Candle => item !== null);
+      volume,
+      time
+    } as Candle);
+  }
 
   if (candles.length < 220) {
     throw new Error(
-      `INVALID ${timeframe} CANDLES: ${candles.length}/220`
+      `${timeframe}: INSUFFICIENT VALID CANDLES (${candles.length}/220)`
     );
   }
 
   return candles;
 }
 
-async function getSpread(env: Env): Promise<number> {
+async function fetchSpread(env: Env): Promise<number> {
   const base = (
-    env.BIQUOTE_BASE_URL || CONFIG.DEFAULT_BASE_URL
+    env.BIQUOTE_BASE_URL || CONFIG.BASE_URL
   ).replace(/\/$/, "");
 
   const response = await fetch(
     `${base}/${CONFIG.SYMBOL}?allowStale=false`,
     {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(10000)
     }
   );
 
@@ -258,18 +253,15 @@ async function getSpread(env: Env): Promise<number> {
     !Number.isFinite(bid) ||
     !Number.isFinite(ask) ||
     bid <= 0 ||
-    ask <= 0 ||
     ask < bid
   ) {
-    throw new Error("INVALID BID/ASK DATA");
+    throw new Error("INVALID BID/ASK");
   }
 
   return Number((ask - bid).toFixed(3));
 }
 
 async function runEngine(env: Env): Promise<Response> {
-  const startedAt = Date.now();
-
   try {
     if (!env.SIGNAL_KV) {
       throw new Error("SIGNAL_KV BINDING MISSING");
@@ -279,7 +271,7 @@ async function runEngine(env: Env): Promise<Response> {
       fetchCandles(env, "1h"),
       fetchCandles(env, "15m"),
       fetchCandles(env, "5m"),
-      getSpread(env),
+      fetchSpread(env)
     ]);
 
     if (spread > CONFIG.SPREAD_LIMIT) {
@@ -290,16 +282,10 @@ async function runEngine(env: Env): Promise<Response> {
         status: "WAIT",
         reason,
         timeframe: "M5",
-        spread,
+        spread
       });
 
-      return json({
-        status: "WAIT",
-        reason,
-        spread,
-        bot: CONFIG.BOT_NAME,
-        symbol: CONFIG.SYMBOL,
-      });
+      return json({ status: "WAIT", reason, spread });
     }
 
     const result = await generateSignal({
@@ -307,105 +293,96 @@ async function runEngine(env: Env): Promise<Response> {
       m15,
       m5,
       spread,
-      now: Date.now(),
+      now: Date.now()
     });
 
-    if (!result || typeof result !== "object") {
-      throw new Error("ENGINE RETURNED INVALID RESULT");
+    if (!result) {
+      throw new Error("ENGINE RETURNED EMPTY RESULT");
     }
 
-    const signal = result as Record<string, unknown>;
+    const signal = result as Signal;
 
-    const direction = String(signal.direction ?? "WAIT").toUpperCase();
-
-    if (direction !== "BUY" && direction !== "SELL") {
-      const reason = String(
-        signal.reason ?? "NO VALID SETUP"
-      );
+    if (
+      signal.direction !== "BUY" &&
+      signal.direction !== "SELL"
+    ) {
+      const reason = "NO QUALIFIED TRADING SETUP";
 
       await saveAnalysis(env, {
         symbol: CONFIG.SYMBOL,
         status: "WAIT",
         reason,
         timeframe: "M5",
-        score: Number(signal.score) || undefined,
-        spread,
+        score: Number(signal.score),
+        spread
       });
 
       return json({
         status: "WAIT",
         reason,
-        bot: CONFIG.BOT_NAME,
         symbol: CONFIG.SYMBOL,
-        spread,
-        execution: "MANUAL MT5 ONLY",
+        bot: CONFIG.BOT_NAME
       });
     }
 
     await saveAnalysis(env, {
       symbol: CONFIG.SYMBOL,
-      status: direction as "BUY" | "SELL",
+      status: signal.direction,
       reason: "CONFIRMED ENGINE SIGNAL",
-      timeframe: "M5",
-      score: Number(signal.score) || undefined,
-      entry: Number(signal.entry) || undefined,
-      stopLoss: Number(signal.stopLoss) || undefined,
-      takeProfit1: Number(signal.takeProfit1) || undefined,
-      takeProfit2: Number(signal.takeProfit2) || undefined,
-      spread,
+      timeframe: signal.timeframe,
+      score: signal.score,
+      entry: signal.entry,
+      stopLoss: signal.stopLoss,
+      takeProfit1: signal.takeProfit1,
+      takeProfit2: signal.takeProfit2,
+      spread
     });
 
     await saveSignal(env, signal);
 
-    let discordSent = false;
+    let discord: {
+      success: boolean;
+      message: string;
+    } = {
+      success: false,
+      message: "DISCORD WEBHOOK NOT CONFIGURED"
+    };
 
     if (env.DISCORD_WEBHOOK_URL) {
-      try {
-        await sendDiscordSignal(
-          env.DISCORD_WEBHOOK_URL,
-          result as Parameters<typeof sendDiscordSignal>[1]
-        );
-        discordSent = true;
-      } catch (error) {
-        await saveAnalysis(env, {
-          symbol: CONFIG.SYMBOL,
-          status: "ERROR",
-          reason: `DISCORD ERROR: ${errorMessage(error)}`,
-          timeframe: "M5",
-          spread,
-        });
-      }
+      discord = await sendDiscordSignal(
+        { DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL },
+        signal
+      );
     }
 
     return json({
-      status: direction,
+      status: signal.direction,
       bot: CONFIG.BOT_NAME,
       symbol: CONFIG.SYMBOL,
       signal,
-      discordSent,
-      execution: "MANUAL MT5 ONLY",
-      processingMs: Date.now() - startedAt,
+      discord,
+      execution: "MANUAL MT5 ONLY"
     });
+
   } catch (error) {
-    const reason = errorMessage(error);
+    const reason = getError(error);
 
     try {
       await saveAnalysis(env, {
         symbol: CONFIG.SYMBOL,
         status: "ERROR",
         reason,
-        timeframe: "M5",
+        timeframe: "M5"
       });
     } catch {
-      // Preserve the original engine error.
+      // Keep original error.
     }
 
     return json({
       status: "ERROR",
       bot: CONFIG.BOT_NAME,
       symbol: CONFIG.SYMBOL,
-      reason,
-      execution: "MANUAL MT5 ONLY",
+      reason
     }, 500);
   }
 }
@@ -422,8 +399,8 @@ async function handleRequest(
       headers: {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      },
+        "Access-Control-Allow-Headers": "Content-Type, Authorization"
+      }
     });
   }
 
@@ -436,8 +413,8 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      timeframes: CONFIG.TIMEFRAMES,
-      version: "INTELLIGENCE 2.0",
+      timeframes: ["H1", "M15", "M5"],
+      version: "INTELLIGENCE 2.0"
     });
   }
 
@@ -450,18 +427,20 @@ async function handleRequest(
     return json(latest ?? {
       status: "WAIT",
       reason: "WAITING FOR FIRST ENGINE ANALYSIS",
-      symbol: CONFIG.SYMBOL,
+      symbol: CONFIG.SYMBOL
     });
   }
 
   if (path === "/api/history" && request.method === "GET") {
-    const history = await getHistory(env);
+    const history = await env.SIGNAL_KV.get<Signal[]>(
+      "elite:signals:history",
+      "json"
+    ) ?? [];
 
     return json({
       status: "success",
-      symbol: CONFIG.SYMBOL,
       count: history.length,
-      history,
+      history
     });
   }
 
@@ -470,9 +449,8 @@ async function handleRequest(
 
     return json({
       status: "success",
-      symbol: CONFIG.SYMBOL,
       count: history.length,
-      history,
+      history
     });
   }
 
@@ -490,20 +468,9 @@ async function handleRequest(
     return runEngine(env);
   }
 
-  if (path === "/api/run" && request.method !== "POST") {
-    return json({ error: "METHOD NOT ALLOWED" }, 405);
-  }
-
   return json({
     status: "error",
-    message: "ENDPOINT NOT FOUND",
-    available: [
-      "/health",
-      "/api/signal",
-      "/api/history",
-      "/api/analysis-history",
-      "/api/run",
-    ],
+    message: "ENDPOINT NOT FOUND"
   }, 404);
 }
 
@@ -514,7 +481,7 @@ export default {
     } catch (error) {
       return json({
         status: "ERROR",
-        reason: errorMessage(error),
+        reason: getError(error)
       }, 500);
     }
   },
@@ -525,5 +492,5 @@ export default {
     _ctx: ExecutionContext
   ): Promise<void> {
     await runEngine(env);
-  },
+  }
 };
