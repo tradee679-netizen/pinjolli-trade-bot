@@ -2,7 +2,7 @@
 /**
  * ELITEPIPS BOT PREMIUM
  * INTELLIGENCE 2.0
- * MARKET REGIME DETECTION ENGINE
+ * QUANTUM GOLD REGIME ENGINE
  *
  * Detects:
  * - TREND
@@ -10,6 +10,7 @@
  * - HIGH_VOLATILITY
  * - UNCLEAR
  *
+ * Instrument: XAUUSD
  * Analysis only. No automatic trading.
  */
 
@@ -46,23 +47,27 @@ export interface RegimeResult {
 
 const CONFIG = {
   MIN_CANDLES: 60,
+  MAX_CANDLES: 250,
+
   ADX_PERIOD: 14,
   ATR_PERIOD: 14,
+
   EMA_FAST: 20,
   EMA_SLOW: 50,
+  EMA_SLOPE_LOOKBACK: 5,
 
   TREND_ADX_MIN: 22,
   RANGE_ADX_MAX: 17,
 
   HIGH_VOLATILITY_ATR_PERCENT: 0.45,
+
   MIN_TREND_EFFICIENCY: 0.30,
   MIN_TREND_SLOPE_PERCENT: 0.025,
 
   RANGE_EFFICIENCY_MAX: 0.25,
   RANGE_SLOPE_MAX: 0.015,
 
-  RANGE_LOOKBACK: 20,
-  MAX_CANDLES: 250
+  RANGE_LOOKBACK: 20
 };
 
 function validNumber(value: number): boolean {
@@ -70,9 +75,9 @@ function validNumber(value: number): boolean {
 }
 
 function cleanCandles(
-  candles: RegimeCandle[]
+  input: RegimeCandle[]
 ): RegimeCandle[] {
-  return candles
+  return input
     .filter(c =>
       validNumber(c.timestamp) &&
       validNumber(c.open) &&
@@ -80,6 +85,8 @@ function cleanCandles(
       validNumber(c.low) &&
       validNumber(c.close) &&
       c.open > 0 &&
+      c.high > 0 &&
+      c.low > 0 &&
       c.close > 0 &&
       c.high >= Math.max(c.open, c.close) &&
       c.low <= Math.min(c.open, c.close) &&
@@ -97,7 +104,12 @@ function calculateEMA(
   values: number[],
   period: number
 ): number {
-  if (values.length < period) return NaN;
+  if (
+    values.length < period ||
+    period <= 0
+  ) {
+    return NaN;
+  }
 
   const multiplier = 2 / (period + 1);
 
@@ -114,19 +126,16 @@ function calculateEMA(
   return ema;
 }
 
-function calculateATR(
-  candles: RegimeCandle[],
-  period: number
-): number {
-  if (candles.length <= period) return NaN;
-
-  const trueRanges: number[] = [];
+function calculateTrueRanges(
+  candles: RegimeCandle[]
+): number[] {
+  const result: number[] = [];
 
   for (let i = 1; i < candles.length; i++) {
     const current = candles[i];
     const previous = candles[i - 1];
 
-    trueRanges.push(
+    result.push(
       Math.max(
         current.high - current.low,
         Math.abs(current.high - previous.close),
@@ -135,17 +144,39 @@ function calculateATR(
     );
   }
 
-  const recent = trueRanges.slice(-period);
+  return result;
+}
 
-  return recent.reduce((sum, value) => sum + value, 0) /
-    recent.length;
+function calculateATR(
+  candles: RegimeCandle[],
+  period: number
+): number {
+  const tr = calculateTrueRanges(candles);
+
+  if (tr.length < period) {
+    return NaN;
+  }
+
+  let atr =
+    tr.slice(0, period).reduce((a, b) => a + b, 0) /
+    period;
+
+  for (let i = period; i < tr.length; i++) {
+    atr =
+      (atr * (period - 1) + tr[i]) /
+      period;
+  }
+
+  return atr;
 }
 
 function calculateADX(
   candles: RegimeCandle[],
   period: number
 ): number {
-  if (candles.length < period * 2 + 1) return NaN;
+  if (candles.length < period * 2 + 1) {
+    return NaN;
+  }
 
   const plusDM: number[] = [];
   const minusDM: number[] = [];
@@ -155,15 +186,22 @@ function calculateADX(
     const current = candles[i];
     const previous = candles[i - 1];
 
-    const upMove = current.high - previous.high;
-    const downMove = previous.low - current.low;
+    const upMove =
+      current.high - previous.high;
+
+    const downMove =
+      previous.low - current.low;
 
     plusDM.push(
-      upMove > downMove && upMove > 0 ? upMove : 0
+      upMove > downMove && upMove > 0
+        ? upMove
+        : 0
     );
 
     minusDM.push(
-      downMove > upMove && downMove > 0 ? downMove : 0
+      downMove > upMove && downMove > 0
+        ? downMove
+        : 0
     );
 
     tr.push(
@@ -175,51 +213,88 @@ function calculateADX(
     );
   }
 
-  const dx: number[] = [];
+  let smoothedTR = tr
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0);
 
-  for (let i = period; i <= tr.length; i++) {
-    const start = i - period;
+  let smoothedPlusDM = plusDM
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0);
 
-    const sumTR = tr
-      .slice(start, i)
-      .reduce((a, b) => a + b, 0);
+  let smoothedMinusDM = minusDM
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0);
 
-    if (sumTR <= 0) continue;
+  const dxValues: number[] = [];
 
-    const sumPlus = plusDM
-      .slice(start, i)
-      .reduce((a, b) => a + b, 0);
+  for (let i = period - 1; i < tr.length; i++) {
+    if (i >= period) {
+      smoothedTR =
+        smoothedTR -
+        smoothedTR / period +
+        tr[i];
 
-    const sumMinus = minusDM
-      .slice(start, i)
-      .reduce((a, b) => a + b, 0);
+      smoothedPlusDM =
+        smoothedPlusDM -
+        smoothedPlusDM / period +
+        plusDM[i];
 
-    const plusDI = (sumPlus / sumTR) * 100;
-    const minusDI = (sumMinus / sumTR) * 100;
+      smoothedMinusDM =
+        smoothedMinusDM -
+        smoothedMinusDM / period +
+        minusDM[i];
+    }
+
+    if (smoothedTR <= 0) {
+      dxValues.push(0);
+      continue;
+    }
+
+    const plusDI =
+      (smoothedPlusDM / smoothedTR) * 100;
+
+    const minusDI =
+      (smoothedMinusDM / smoothedTR) * 100;
 
     const denominator = plusDI + minusDI;
 
-    if (denominator === 0) {
-      dx.push(0);
-    } else {
-      dx.push(
-        Math.abs(plusDI - minusDI) /
-        denominator * 100
-      );
-    }
+    const dx =
+      denominator <= 0
+        ? 0
+        : (
+            Math.abs(plusDI - minusDI) /
+            denominator
+          ) * 100;
+
+    dxValues.push(dx);
   }
 
-  if (dx.length < period) return NaN;
+  if (dxValues.length < period) {
+    return NaN;
+  }
 
-  return dx.slice(-period).reduce((a, b) => a + b, 0) /
+  let adx =
+    dxValues
+      .slice(0, period)
+      .reduce((a, b) => a + b, 0) /
     period;
+
+  for (let i = period; i < dxValues.length; i++) {
+    adx =
+      (adx * (period - 1) + dxValues[i]) /
+      period;
+  }
+
+  return adx;
 }
 
 function calculateEfficiencyRatio(
   closes: number[],
   period: number
 ): number {
-  if (closes.length <= period) return NaN;
+  if (closes.length <= period) {
+    return NaN;
+  }
 
   const recent = closes.slice(-(period + 1));
 
@@ -230,10 +305,14 @@ function calculateEfficiencyRatio(
   let totalMovement = 0;
 
   for (let i = 1; i < recent.length; i++) {
-    totalMovement += Math.abs(recent[i] - recent[i - 1]);
+    totalMovement += Math.abs(
+      recent[i] - recent[i - 1]
+    );
   }
 
-  if (totalMovement === 0) return 0;
+  if (totalMovement <= 0) {
+    return 0;
+  }
 
   return netMovement / totalMovement;
 }
@@ -245,13 +324,26 @@ function calculateRangePercent(
 ): number {
   const recent = candles.slice(-period);
 
-  const highest = Math.max(...recent.map(c => c.high));
-  const lowest = Math.min(...recent.map(c => c.low));
+  if (recent.length < period || price <= 0) {
+    return NaN;
+  }
+
+  const highest = Math.max(
+    ...recent.map(c => c.high)
+  );
+
+  const lowest = Math.min(
+    ...recent.map(c => c.low)
+  );
 
   return ((highest - lowest) / price) * 100;
 }
 
-function clamp(value: number, min: number, max: number) {
+function clamp(
+  value: number,
+  min: number,
+  max: number
+): number {
   return Math.max(min, Math.min(max, value));
 }
 
@@ -298,6 +390,14 @@ export function detectMarketRegime(
     CONFIG.EMA_SLOW
   );
 
+  const previousFast = calculateEMA(
+    closes.slice(
+      0,
+      -CONFIG.EMA_SLOPE_LOOKBACK
+    ),
+    CONFIG.EMA_FAST
+  );
+
   const atr = calculateATR(
     candles,
     CONFIG.ATR_PERIOD
@@ -308,17 +408,13 @@ export function detectMarketRegime(
     CONFIG.ADX_PERIOD
   );
 
-  const previousFast = calculateEMA(
-    closes.slice(0, -5),
-    CONFIG.EMA_FAST
-  );
-
   const efficiency = calculateEfficiencyRatio(
     closes,
     20
   );
 
-  const atrPercent = (atr / last.close) * 100;
+  const atrPercent =
+    (atr / last.close) * 100;
 
   const emaSlopePercent =
     ((emaFast - previousFast) / last.close) * 100;
@@ -342,24 +438,23 @@ export function detectMarketRegime(
 
   if (
     !Object.values(metrics).every(validNumber) ||
-    atr <= 0
+    atr <= 0 ||
+    last.close <= 0
   ) {
     return unavailable(
       "INVALID OR UNSTABLE MARKET DATA"
     );
   }
 
-  // Extreme volatility takes priority.
+  // 1. Extreme volatility safety filter.
   if (
     atrPercent >=
     CONFIG.HIGH_VOLATILITY_ATR_PERCENT
   ) {
     return {
       regime: "HIGH_VOLATILITY",
-      confidence: clamp(
-        70 + atrPercent * 10,
-        70,
-        99
+      confidence: Math.round(
+        clamp(70 + atrPercent * 10, 70, 99)
       ),
       allowTrading: false,
       reason:
@@ -368,35 +463,47 @@ export function detectMarketRegime(
     };
   }
 
+  // 2. Directional trend confirmation.
+  const bullishAlignment =
+    emaFast > emaSlow &&
+    last.close > emaFast &&
+    emaSlopePercent >
+      CONFIG.MIN_TREND_SLOPE_PERCENT;
+
+  const bearishAlignment =
+    emaFast < emaSlow &&
+    last.close < emaFast &&
+    emaSlopePercent <
+      -CONFIG.MIN_TREND_SLOPE_PERCENT;
+
   const trending =
     adx >= CONFIG.TREND_ADX_MIN &&
     efficiency >= CONFIG.MIN_TREND_EFFICIENCY &&
-    Math.abs(emaSlopePercent) >=
-      CONFIG.MIN_TREND_SLOPE_PERCENT;
+    (bullishAlignment || bearishAlignment);
 
   if (trending) {
-    const confidence = clamp(
-      50 +
-      (adx - CONFIG.TREND_ADX_MIN) * 1.2 +
-      efficiency * 25,
-      50,
-      98
+    const confidence = Math.round(
+      clamp(
+        50 +
+        (adx - CONFIG.TREND_ADX_MIN) * 1.2 +
+        efficiency * 25,
+        50,
+        98
+      )
     );
 
     return {
       regime: "TREND",
-      confidence: Math.round(confidence),
+      confidence,
       allowTrading: true,
-      reason:
-        emaFast > emaSlow
-          ? "BULLISH TREND CONDITIONS DETECTED"
-          : emaFast < emaSlow
-            ? "BEARISH TREND CONDITIONS DETECTED"
-            : "TREND CONDITIONS DETECTED",
+      reason: bullishAlignment
+        ? "BULLISH TREND - EMA AND PRICE ALIGNMENT CONFIRMED"
+        : "BEARISH TREND - EMA AND PRICE ALIGNMENT CONFIRMED",
       metrics
     };
   }
 
+  // 3. Range detection.
   const ranging =
     adx <= CONFIG.RANGE_ADX_MAX &&
     efficiency <= CONFIG.RANGE_EFFICIENCY_MAX &&
@@ -407,7 +514,11 @@ export function detectMarketRegime(
     return {
       regime: "RANGE",
       confidence: Math.round(
-        clamp(60 + (CONFIG.RANGE_ADX_MAX - adx), 60, 95)
+        clamp(
+          60 + (CONFIG.RANGE_ADX_MAX - adx),
+          60,
+          95
+        )
       ),
       allowTrading: false,
       reason:
@@ -416,6 +527,7 @@ export function detectMarketRegime(
     };
   }
 
+  // 4. No clear directional advantage.
   return {
     regime: "UNCLEAR",
     confidence: 35,
