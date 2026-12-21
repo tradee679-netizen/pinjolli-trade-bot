@@ -23,7 +23,6 @@ const CONFIG = {
   ANALYSIS_LIMIT: 50,
   MAX_SPREAD: 0.75,
   MIN_CANDLES: 120,
-  MAX_CANDLE_AGE_SECONDS: 600,
   SIGNAL_TTL: 60 * 60 * 24 * 30,
   DAILY_SIGNAL_LIMIT: 5
 };
@@ -57,9 +56,10 @@ function getBaseUrl(env: Env): string {
   ).replace(/\/+$/, "");
 }
 
+// Engine uses UNIX SECONDS, not milliseconds.
 function normalizeTime(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 1e12 ? value : value * 1000;
+    return Math.floor(value > 1e12 ? value / 1000 : value);
   }
 
   if (typeof value === "string") {
@@ -69,11 +69,17 @@ function normalizeTime(value: unknown): number {
 
     if (/^\d+(\.\d+)?$/.test(input)) {
       const numeric = Number(input);
-      return numeric > 1e12 ? numeric : numeric * 1000;
+
+      return Math.floor(
+        numeric > 1e12 ? numeric / 1000 : numeric
+      );
     }
 
     const parsed = Date.parse(input);
-    return Number.isFinite(parsed) ? parsed : 0;
+
+    return Number.isFinite(parsed)
+      ? Math.floor(parsed / 1000)
+      : 0;
   }
 
   return 0;
@@ -103,7 +109,12 @@ function extractArray(payload: any): any[] {
     if (Array.isArray(candidate)) return candidate;
 
     if (candidate && typeof candidate === "object") {
-      for (const key of ["bars", "candles", "data", "ohlc"]) {
+      for (const key of [
+        "bars",
+        "candles",
+        "data",
+        "ohlc"
+      ]) {
         if (Array.isArray(candidate[key])) {
           return candidate[key];
         }
@@ -129,7 +140,9 @@ function parseCandle(row: any): Candle | null {
   const high = Number(row.high ?? row.h);
   const low = Number(row.low ?? row.l);
   const close = Number(row.close ?? row.c);
-  const volume = Number(row.volume ?? row.tickVolume ?? 0);
+  const volume = Number(
+    row.volume ?? row.tickVolume ?? 0
+  );
 
   if (
     !time ||
@@ -192,14 +205,14 @@ async function fetchCandles(
     );
   }
 
-  const now = Date.now();
+  const now = Math.floor(Date.now() / 1000);
   const unique = new Map<number, Candle>();
 
   for (const row of rows) {
     const candle = parseCandle(row);
 
     if (!candle || candle.isOpen) continue;
-    if (candle.time > now + 60000) continue;
+    if (candle.time > now + 60) continue;
 
     unique.set(candle.time, candle);
   }
@@ -216,9 +229,19 @@ async function fetchCandles(
   }
 
   const latest = candles[candles.length - 1];
-  const ageSeconds = (now - latest.time) / 1000;
 
-  if (ageSeconds > CONFIG.MAX_CANDLE_AGE_SECONDS) {
+  const maxAge: Record<Timeframe, number> = {
+    "1h": 7200,
+    "15m": 1800,
+    "5m": 600
+  };
+
+  const ageSeconds = now - latest.time;
+
+  if (
+    ageSeconds < -60 ||
+    ageSeconds > maxAge[timeframe]
+  ) {
     throw new Error(
       `${timeframe}: STALE DATA (${Math.round(ageSeconds)}s)`
     );
@@ -237,7 +260,9 @@ async function fetchSpread(env: Env): Promise<number> {
   });
 
   if (!response.ok) {
-    throw new Error(`Biquote price HTTP ${response.status}`);
+    throw new Error(
+      `Biquote price HTTP ${response.status}`
+    );
   }
 
   const payload: any = await response.json();
@@ -350,7 +375,9 @@ function getUtcDay(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-async function canSendDailySignal(env: Env): Promise<boolean> {
+async function canSendDailySignal(
+  env: Env
+): Promise<boolean> {
   const key = `elite:daily:${getUtcDay()}`;
 
   const count =
@@ -359,7 +386,9 @@ async function canSendDailySignal(env: Env): Promise<boolean> {
   return count < CONFIG.DAILY_SIGNAL_LIMIT;
 }
 
-async function registerDailySignal(env: Env): Promise<void> {
+async function registerDailySignal(
+  env: Env
+): Promise<void> {
   const key = `elite:daily:${getUtcDay()}`;
 
   const count =
@@ -440,7 +469,6 @@ async function processEngineResult(
     return;
   }
 
-  // Register before Discord to reduce duplicate notifications.
   await env.SIGNAL_KV.put(
     dedupeKey,
     "sent",
@@ -456,7 +484,7 @@ async function processEngineResult(
     symbol: CONFIG.SYMBOL,
     status: "SIGNAL",
     timeframe: "M5",
-    reason: "VALIDATED SIGNAL",
+    reason: result.reason,
     spread,
     signal
   });
