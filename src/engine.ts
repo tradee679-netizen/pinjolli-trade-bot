@@ -1,17 +1,39 @@
 
 /**
- * ELITEPIPS QUANTUM GOLD ENGINE
- * ULTRA SELECTIVE INSTITUTIONAL EDITION
+ * ELITEPIPS BOT PREMIUM
+ * INTELLIGENCE 2.0
+ * QUANTUM GOLD ENGINE
  *
  * Instrument: XAUUSD
  * Execution: Manual MT5
  * Timeframes: H1 / M15 / M5
  *
- * Target: High-quality, selective setups.
- * TP1: 2.5R | TP2: 4R
- * Closed candles only.
+ * Modules:
+ * - Market Regime Detection
+ * - Multi-Timeframe Trend Analysis
+ * - Liquidity Sweep
+ * - Break of Structure
+ * - Displacement
+ * - Fair Value Gap
+ * - Smart Entry Validation
+ * - Structural Stop Loss
+ * - Dynamic Risk/Reward
+ *
+ * TP1: 2.5R
+ * TP2: 4R
+ *
+ * No automatic trading.
  * No guaranteed profits.
  */
+
+import {
+  detectMarketRegime,
+  type RegimeCandle
+} from "./regime";
+
+// =====================================================
+// TYPES
+// =====================================================
 
 export type Candle = {
   time: number;
@@ -58,6 +80,10 @@ type Analysis = {
   minusDI: number;
 };
 
+// =====================================================
+// CONFIGURATION
+// =====================================================
+
 const CONFIG = {
   MIN_SCORE: 90,
 
@@ -91,11 +117,17 @@ const CONFIG = {
   MIN_DISPLACEMENT_ATR: 0.65,
 
   TP1_R: 2.5,
-  TP2_R: 4.0
+  TP2_R: 4.0,
+
+  MIN_REGIME_CONFIDENCE: 50
 };
 
 const roundPrice = (value: number): number =>
   Number(value.toFixed(2));
+
+// =====================================================
+// DATA VALIDATION
+// =====================================================
 
 function validCandles(input: Candle[]): Candle[] {
   if (!Array.isArray(input)) return [];
@@ -107,6 +139,8 @@ function validCandles(input: Candle[]): Candle[] {
       Number.isFinite(c.high) &&
       Number.isFinite(c.low) &&
       Number.isFinite(c.close) &&
+      c.open > 0 &&
+      c.close > 0 &&
       c.high >= c.low &&
       c.high >= Math.max(c.open, c.close) &&
       c.low <= Math.min(c.open, c.close) &&
@@ -123,6 +157,22 @@ function validCandles(input: Candle[]): Candle[] {
   return [...unique.values()];
 }
 
+function toRegimeCandles(
+  candles: Candle[]
+): RegimeCandle[] {
+  return candles.map(c => ({
+    timestamp: c.time,
+    open: c.open,
+    high: c.high,
+    low: c.low,
+    close: c.close
+  }));
+}
+
+// =====================================================
+// TECHNICAL INDICATORS
+// =====================================================
+
 function ema(values: number[], period: number): number {
   if (values.length < period) return NaN;
 
@@ -133,14 +183,18 @@ function ema(values: number[], period: number): number {
     .reduce((sum, value) => sum + value, 0) / period;
 
   for (const value of values.slice(period)) {
-    result = value * multiplier +
+    result =
+      value * multiplier +
       result * (1 - multiplier);
   }
 
   return result;
 }
 
-function rsi(values: number[], period = 14): number {
+function rsi(
+  values: number[],
+  period = 14
+): number {
   if (values.length <= period) return NaN;
 
   let gains = 0;
@@ -176,7 +230,10 @@ function rsi(values: number[], period = 14): number {
   return 100 - 100 / (1 + avgGain / avgLoss);
 }
 
-function atr(candles: Candle[], period = 14): number {
+function atr(
+  candles: Candle[],
+  period = 14
+): number {
   if (candles.length <= period) return NaN;
 
   const ranges: number[] = [];
@@ -321,6 +378,10 @@ function directionalStrength(
   };
 }
 
+// =====================================================
+// MULTI-TIMEFRAME ANALYSIS
+// =====================================================
+
 function analyze(input: Candle[]): Analysis | null {
   const candles = validCandles(input);
 
@@ -329,6 +390,7 @@ function analyze(input: Candle[]): Analysis | null {
   }
 
   const closes = candles.map(c => c.close);
+
   const strength = directionalStrength(
     candles,
     CONFIG.ADX_PERIOD
@@ -349,15 +411,27 @@ function analyze(input: Candle[]): Analysis | null {
     minusDI: strength.minusDI
   };
 
-  if (!Object.values(result).every(value =>
-    typeof value !== "number" ||
-    Number.isFinite(value)
-  )) {
+  const numericValues = [
+    result.ema20,
+    result.ema50,
+    result.ema200,
+    result.rsi,
+    result.atr,
+    result.adx,
+    result.plusDI,
+    result.minusDI
+  ];
+
+  if (!numericValues.every(Number.isFinite)) {
     return null;
   }
 
   return result;
 }
+
+// =====================================================
+// MARKET STRUCTURE INTELLIGENCE
+// =====================================================
 
 function liquiditySweep(
   candles: Candle[],
@@ -419,9 +493,12 @@ function displacement(
   const body = Math.abs(last.close - last.open);
   const range = last.high - last.low;
 
-  if (range <= 0) return false;
+  if (range <= 0 || atrValue <= 0) return false;
 
-  if (body < atrValue * CONFIG.MIN_DISPLACEMENT_ATR) {
+  if (
+    body <
+    atrValue * CONFIG.MIN_DISPLACEMENT_ATR
+  ) {
     return false;
   }
 
@@ -468,6 +545,36 @@ function swingStop(
     ...recent.map(c => c.high)
   ) + atrValue * CONFIG.SL_ATR_BUFFER;
 }
+
+// =====================================================
+// SMART ENTRY VALIDATION
+// =====================================================
+
+function entryIsValid(
+  entry: number,
+  emaValue: number,
+  atrValue: number
+): boolean {
+  if (
+    !Number.isFinite(entry) ||
+    !Number.isFinite(emaValue) ||
+    !Number.isFinite(atrValue) ||
+    atrValue <= 0
+  ) {
+    return false;
+  }
+
+  const distance = Math.abs(entry - emaValue);
+
+  return (
+    distance <=
+    atrValue * CONFIG.MAX_ENTRY_DISTANCE_ATR
+  );
+}
+
+// =====================================================
+// SETUP SCORING
+// =====================================================
 
 function scoreSetup(
   h1: Analysis,
@@ -567,6 +674,10 @@ function scoreSetup(
   };
 }
 
+// =====================================================
+// MAIN SIGNAL ENGINE
+// =====================================================
+
 export function generateSignal(params: {
   h1: Candle[];
   m15: Candle[];
@@ -578,6 +689,7 @@ export function generateSignal(params: {
     Math.floor(Date.now() / 1000);
 
   // 1. Spread protection
+
   if (
     !Number.isFinite(params.spread) ||
     params.spread < 0 ||
@@ -590,6 +702,7 @@ export function generateSignal(params: {
   }
 
   // 2. Multi-timeframe analysis
+
   const h1 = analyze(params.h1);
   const m15 = analyze(params.m15);
   const m5 = analyze(params.m5);
@@ -602,6 +715,7 @@ export function generateSignal(params: {
   }
 
   // 3. Closed candle freshness
+
   const last = m5.candles[
     m5.candles.length - 1
   ];
@@ -617,6 +731,7 @@ export function generateSignal(params: {
   }
 
   // 4. Volatility protection
+
   if (
     m5.atr <= 0 ||
     m5.atr / last.close < 0.00008 ||
@@ -628,6 +743,48 @@ export function generateSignal(params: {
     };
   }
 
+  // 5. MARKET REGIME DETECTION 2.0
+
+  const h1Regime = detectMarketRegime(
+    toRegimeCandles(h1.candles)
+  );
+
+  const m15Regime = detectMarketRegime(
+    toRegimeCandles(m15.candles)
+  );
+
+  const m5Regime = detectMarketRegime(
+    toRegimeCandles(m5.candles)
+  );
+
+  if (
+    h1Regime.regime === "HIGH_VOLATILITY" ||
+    m15Regime.regime === "HIGH_VOLATILITY" ||
+    m5Regime.regime === "HIGH_VOLATILITY"
+  ) {
+    return {
+      status: "WAIT",
+      reason: "MARKET REGIME: HIGH VOLATILITY"
+    };
+  }
+
+  if (
+    m5Regime.regime !== "TREND" ||
+    !m5Regime.allowTrading ||
+    m5Regime.confidence <
+      CONFIG.MIN_REGIME_CONFIDENCE
+  ) {
+    return {
+      status: "WAIT",
+      reason:
+        "MARKET REGIME: M5 " +
+        m5Regime.regime +
+        " - WAIT FOR CONFIRMATION"
+    };
+  }
+
+  // 6. Directional analysis
+
   const directions: Direction[] = [
     "BUY",
     "SELL"
@@ -636,7 +793,8 @@ export function generateSignal(params: {
   for (const direction of directions) {
     const bullish = direction === "BUY";
 
-    // 5. Higher timeframe agreement
+    // 7. Higher timeframe agreement
+
     const trendAligned = bullish
       ? h1.ema50 > h1.ema200 &&
         m15.ema50 > m15.ema200
@@ -645,7 +803,8 @@ export function generateSignal(params: {
 
     if (!trendAligned) continue;
 
-    // 6. Mandatory market structure confirmation
+    // 8. Mandatory market structure confirmation
+
     const sweep = liquiditySweep(
       m5.candles,
       direction
@@ -666,7 +825,8 @@ export function generateSignal(params: {
       continue;
     }
 
-    // 7. Avoid weak directional pressure
+    // 9. Directional pressure
+
     const directionalAlignment = bullish
       ? m5.plusDI > m5.minusDI
       : m5.minusDI > m5.plusDI;
@@ -678,7 +838,8 @@ export function generateSignal(params: {
       continue;
     }
 
-    // 8. Score all confirmations
+    // 10. Setup score
+
     const setup = scoreSetup(
       h1,
       m15,
@@ -690,21 +851,22 @@ export function generateSignal(params: {
       continue;
     }
 
-    // 9. Avoid chasing extended price
+    // 11. Smart entry validation
+
     const entry = last.close;
 
-    const entryDistance = Math.abs(
-      entry - m5.ema20
-    );
-
     if (
-      entryDistance >
-      m5.atr * CONFIG.MAX_ENTRY_DISTANCE_ATR
+      !entryIsValid(
+        entry,
+        m5.ema20,
+        m5.atr
+      )
     ) {
       continue;
     }
 
-    // 10. Structure-based stop loss
+    // 12. Structural stop loss
+
     const stopLoss = swingStop(
       m5.candles,
       direction,
@@ -723,7 +885,8 @@ export function generateSignal(params: {
       continue;
     }
 
-    // 11. Dynamic reward targets
+    // 13. Dynamic reward targets
+
     const takeProfit1 = direction === "BUY"
       ? entry + risk * CONFIG.TP1_R
       : entry - risk * CONFIG.TP1_R;
@@ -740,10 +903,22 @@ export function generateSignal(params: {
       continue;
     }
 
-    // 12. Final signal
+    // 14. Strategy information
+
+    const strategy = [
+      "MARKET REGIME: " + m5Regime.regime,
+      "REGIME CONFIDENCE: " + m5Regime.confidence,
+      "H1 REGIME: " + h1Regime.regime,
+      "M15 REGIME: " + m15Regime.regime,
+      ...setup.reasons
+    ];
+
+    // 15. Final signal
+
     return {
       status: "SIGNAL",
-      reason: "QUANTUM HIGH QUALITY SETUP CONFIRMED",
+      reason:
+        "INTELLIGENCE 2.0 - HIGH QUALITY SETUP CONFIRMED",
 
       signal: {
         bot: "ELITEPIPS PRO",
@@ -760,7 +935,7 @@ export function generateSignal(params: {
         score: setup.score,
 
         timeframe: "M5",
-        strategy: setup.reasons,
+        strategy,
 
         createdAt: now
       }
@@ -769,6 +944,6 @@ export function generateSignal(params: {
 
   return {
     status: "WAIT",
-    reason: "NO INSTITUTIONAL QUALITY SETUP"
+    reason: "NO INTELLIGENCE 2.0 QUALITY SETUP"
   };
 }
