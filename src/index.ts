@@ -1,13 +1,4 @@
 
-/**
- * ELITEPIPS BOT PREMIUM
- * INTELLIGENCE 2.0
- * QUANTUM GOLD WORKER
- *
- * XAUUSD | H1 / M15 / M5
- * MANUAL MT5 ONLY
- */
-
 import {
   generateSignal,
   type Candle,
@@ -24,103 +15,279 @@ interface Env {
   BIQUOTE_BASE_URL?: string;
 }
 
-type AnalysisStatus = "BUY" | "SELL" | "WAIT" | "ERROR";
+const CONFIG = {
+  BOT_NAME: "ELITEPIPS BOT PREMIUM",
+  SYMBOL: "XAUUSD",
+  DEFAULT_BASE_URL: "https://biquote.io/api",
+  HISTORY_LIMIT: 50,
+  ANALYSIS_LIMIT: 50,
+  MAX_SPREAD: 0.75,
+  MIN_CANDLES: 120,
+  MAX_CANDLE_AGE_SECONDS: 600,
+  SIGNAL_TTL: 60 * 60 * 24 * 30,
+  DAILY_SIGNAL_LIMIT: 5
+};
+
+type Timeframe = "1h" | "15m" | "5m";
 
 interface AnalysisRecord {
   id: string;
   timestamp: string;
   symbol: string;
-  status: AnalysisStatus;
-  reason: string;
+  status: "SIGNAL" | "WAIT" | "ERROR";
   timeframe: string;
-  score?: number;
-  entry?: number;
-  stopLoss?: number;
-  takeProfit1?: number;
-  takeProfit2?: number;
+  reason: string;
   spread?: number;
+  signal?: Signal;
 }
-
-const CONFIG = {
-  BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  SYMBOL: "XAUUSD",
-  BASE_URL: "https://biquote.io/api",
-  HISTORY_LIMIT: 50,
-  ANALYSIS_LIMIT: 50,
-  SPREAD_LIMIT: 0.75,
-  MIN_CANDLES: 120
-};
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Cache-Control": "no-store",
-      "Access-Control-Allow-Origin": "*"
+      "Cache-Control": "no-store"
     }
   });
 }
 
-function getError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function getBaseUrl(env: Env): string {
+  return (
+    env.BIQUOTE_BASE_URL || CONFIG.DEFAULT_BASE_URL
+  ).replace(/\/+$/, "");
 }
 
-function createId(): string {
-  return `${Date.now()}-${crypto.randomUUID()}`;
+function normalizeTime(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 1e12 ? value : value * 1000;
+  }
+
+  if (typeof value === "string") {
+    const input = value.trim();
+
+    if (!input) return 0;
+
+    if (/^\d+(\.\d+)?$/.test(input)) {
+      const numeric = Number(input);
+      return numeric > 1e12 ? numeric : numeric * 1000;
+    }
+
+    const parsed = Date.parse(input);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  return 0;
+}
+
+function isTrue(value: unknown): boolean {
+  return (
+    value === true ||
+    value === 1 ||
+    value === "1" ||
+    value === "true"
+  );
+}
+
+function extractArray(payload: any): any[] {
+  if (Array.isArray(payload)) return payload;
+
+  const candidates = [
+    payload?.bars,
+    payload?.candles,
+    payload?.data,
+    payload?.ohlc,
+    payload?.result
+  ];
+
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) return candidate;
+
+    if (candidate && typeof candidate === "object") {
+      for (const key of ["bars", "candles", "data", "ohlc"]) {
+        if (Array.isArray(candidate[key])) {
+          return candidate[key];
+        }
+      }
+    }
+  }
+
+  return [];
+}
+
+function parseCandle(row: any): Candle | null {
+  if (!row || typeof row !== "object") return null;
+
+  const time = normalizeTime(
+    row.openTime ??
+    row.time ??
+    row.timestamp ??
+    row.date ??
+    row.t
+  );
+
+  const open = Number(row.open ?? row.o);
+  const high = Number(row.high ?? row.h);
+  const low = Number(row.low ?? row.l);
+  const close = Number(row.close ?? row.c);
+  const volume = Number(row.volume ?? row.tickVolume ?? 0);
+
+  if (
+    !time ||
+    !Number.isFinite(open) ||
+    !Number.isFinite(high) ||
+    !Number.isFinite(low) ||
+    !Number.isFinite(close)
+  ) {
+    return null;
+  }
+
+  if (
+    open <= 0 ||
+    high <= 0 ||
+    low <= 0 ||
+    close <= 0 ||
+    high < low ||
+    high < Math.max(open, close) ||
+    low > Math.min(open, close)
+  ) {
+    return null;
+  }
+
+  return {
+    time,
+    open,
+    high,
+    low,
+    close,
+    volume: Number.isFinite(volume) ? volume : 0,
+    isOpen: isTrue(row.isOpen)
+  };
+}
+
+async function fetchCandles(
+  env: Env,
+  timeframe: Timeframe
+): Promise<Candle[]> {
+  const url =
+    `${getBaseUrl(env)}/${CONFIG.SYMBOL}/ohlc` +
+    `?interval=${timeframe}&limit=250`;
+
+  const response = await fetch(url, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `Biquote ${timeframe} HTTP ${response.status}`
+    );
+  }
+
+  const payload: any = await response.json();
+  const rows = extractArray(payload);
+
+  if (!rows.length) {
+    throw new Error(
+      `Biquote returned no candle array for ${timeframe}`
+    );
+  }
+
+  const now = Date.now();
+  const unique = new Map<number, Candle>();
+
+  for (const row of rows) {
+    const candle = parseCandle(row);
+
+    if (!candle || candle.isOpen) continue;
+    if (candle.time > now + 60000) continue;
+
+    unique.set(candle.time, candle);
+  }
+
+  const candles = [...unique.values()].sort(
+    (a, b) => a.time - b.time
+  );
+
+  if (candles.length < CONFIG.MIN_CANDLES) {
+    throw new Error(
+      `${timeframe}: INSUFFICIENT VALID CANDLES ` +
+      `(${candles.length}/${CONFIG.MIN_CANDLES})`
+    );
+  }
+
+  const latest = candles[candles.length - 1];
+  const ageSeconds = (now - latest.time) / 1000;
+
+  if (ageSeconds > CONFIG.MAX_CANDLE_AGE_SECONDS) {
+    throw new Error(
+      `${timeframe}: STALE DATA (${Math.round(ageSeconds)}s)`
+    );
+  }
+
+  return candles;
+}
+
+async function fetchSpread(env: Env): Promise<number> {
+  const url =
+    `${getBaseUrl(env)}/${CONFIG.SYMBOL}?allowStale=false`;
+
+  const response = await fetch(url, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(10000)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Biquote price HTTP ${response.status}`);
+  }
+
+  const payload: any = await response.json();
+
+  const bid = Number(
+    payload?.bid ?? payload?.data?.bid
+  );
+
+  const ask = Number(
+    payload?.ask ?? payload?.data?.ask
+  );
+
+  if (
+    !Number.isFinite(bid) ||
+    !Number.isFinite(ask) ||
+    bid <= 0 ||
+    ask <= 0 ||
+    ask < bid
+  ) {
+    throw new Error("INVALID BID/ASK DATA");
+  }
+
+  return Number((ask - bid).toFixed(3));
 }
 
 async function saveAnalysis(
   env: Env,
-  data: Omit<AnalysisRecord, "id" | "timestamp">
+  record: AnalysisRecord
 ): Promise<void> {
-  const record: AnalysisRecord = {
-    id: createId(),
-    timestamp: new Date().toISOString(),
-    ...data
-  };
+  const key = `elite:analysis:${record.id}`;
 
   await env.SIGNAL_KV.put(
-    `elite:analysis:${record.id}`,
+    key,
     JSON.stringify(record),
-    { expirationTtl: 2592000 }
+    { expirationTtl: CONFIG.SIGNAL_TTL }
   );
 
-  await env.SIGNAL_KV.put(
-    "elite:latest",
-    JSON.stringify(record),
-    { expirationTtl: 2592000 }
-  );
+  const indexKey = "elite:analysis:index";
 
-  const ids =
-    await env.SIGNAL_KV.get<string[]>(
-      "elite:analysis:index",
-      "json"
-    ) ?? [];
+  const existing =
+    await env.SIGNAL_KV.get<string[]>(indexKey, "json") || [];
+
+  const updated = [
+    record.id,
+    ...existing.filter(id => id !== record.id)
+  ].slice(0, CONFIG.ANALYSIS_LIMIT);
 
   await env.SIGNAL_KV.put(
-    "elite:analysis:index",
-    JSON.stringify(
-      [record.id, ...ids].slice(0, CONFIG.ANALYSIS_LIMIT)
-    )
-  );
-}
-
-async function saveSignal(
-  env: Env,
-  signal: Signal
-): Promise<void> {
-  const history =
-    await env.SIGNAL_KV.get<Signal[]>(
-      "elite:signals:history",
-      "json"
-    ) ?? [];
-
-  await env.SIGNAL_KV.put(
-    "elite:signals:history",
-    JSON.stringify(
-      [signal, ...history].slice(0, CONFIG.HISTORY_LIMIT)
-    )
+    indexKey,
+    JSON.stringify(updated)
   );
 }
 
@@ -131,7 +298,7 @@ async function getAnalysisHistory(
     await env.SIGNAL_KV.get<string[]>(
       "elite:analysis:index",
       "json"
-    ) ?? [];
+    ) || [];
 
   const records: AnalysisRecord[] = [];
 
@@ -148,303 +315,166 @@ async function getAnalysisHistory(
   return records;
 }
 
-function normalizeTime(value: unknown): number {
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-
-    if (Number.isFinite(parsed)) {
-      return Math.floor(parsed / 1000);
-    }
-  }
-
-  const time = Number(value);
-
-  if (!Number.isFinite(time) || time <= 0) {
-    return 0;
-  }
-
-  return time > 1e12
-    ? Math.floor(time / 1000)
-    : Math.floor(time);
-}
-
-async function fetchCandles(
+async function saveSignal(
   env: Env,
-  timeframe: string
-): Promise<Candle[]> {
-  const base = (
-    env.BIQUOTE_BASE_URL || CONFIG.BASE_URL
-  ).replace(/\/$/, "");
+  signal: Signal
+): Promise<void> {
+  const historyKey = "elite:signals:history";
 
-  const response = await fetch(
-    `${base}/${CONFIG.SYMBOL}/ohlc?interval=${timeframe}&limit=250`,
-    {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(15000)
-    }
+  const existing =
+    await env.SIGNAL_KV.get<Signal[]>(historyKey, "json") || [];
+
+  const updated = [
+    signal,
+    ...existing.filter(
+      item =>
+        !(
+          item.direction === signal.direction &&
+          item.createdAt === signal.createdAt
+        )
+    )
+  ].slice(0, CONFIG.HISTORY_LIMIT);
+
+  await env.SIGNAL_KV.put(
+    historyKey,
+    JSON.stringify(updated)
   );
 
-  if (!response.ok) {
-    throw new Error(
-      `BIQUOTE ${timeframe}: HTTP ${response.status}`
-    );
-  }
-
-  const payload: unknown = await response.json();
-
-  let rows: unknown[] = [];
-
-  if (Array.isArray(payload)) {
-    rows = payload;
-  } else if (
-    payload &&
-    typeof payload === "object"
-  ) {
-    const data = payload as Record<string, unknown>;
-
-    for (const key of [
-      "bars",
-      "candles",
-      "data",
-      "ohlc",
-      "result"
-    ]) {
-      if (Array.isArray(data[key])) {
-        rows = data[key] as unknown[];
-        break;
-      }
-    }
-  }
-
-  if (rows.length === 0) {
-    throw new Error(
-      `BIQUOTE ${timeframe}: NO CANDLE BARS`
-    );
-  }
-
-  const candles: Candle[] = [];
-
-  for (const item of rows) {
-    if (!item || typeof item !== "object") continue;
-
-    const row = item as Record<string, unknown>;
-
-    const open = Number(row.open ?? row.o);
-    const high = Number(row.high ?? row.h);
-    const low = Number(row.low ?? row.l);
-    const close = Number(row.close ?? row.c);
-
-    const rawVolume =
-      row.tickVolume ?? row.volume ?? row.v ?? 0;
-
-    const volume = Number(rawVolume);
-
-    const time = normalizeTime(
-      row.openTime ??
-      row.time ??
-      row.timestamp ??
-      row.date ??
-      row.t
-    );
-
-    if (
-      !Number.isFinite(open) ||
-      !Number.isFinite(high) ||
-      !Number.isFinite(low) ||
-      !Number.isFinite(close) ||
-      time <= 0 ||
-      open <= 0 ||
-      high <= 0 ||
-      low <= 0 ||
-      close <= 0 ||
-      high < low ||
-      high < Math.max(open, close) ||
-      low > Math.min(open, close)
-    ) {
-      continue;
-    }
-
-    // Never pass an unfinished candle to the engine.
-    if (row.isOpen === true) continue;
-
-    candles.push({
-      time,
-      open,
-      high,
-      low,
-      close,
-      volume: Number.isFinite(volume) ? volume : 0,
-      isOpen: false
-    });
-  }
-
-  candles.sort((a, b) => a.time - b.time);
-
-  const uniqueCandles = candles.filter(
-    (candle, index, array) =>
-      index === 0 ||
-      candle.time !== array[index - 1].time
+  await env.SIGNAL_KV.put(
+    "elite:latest",
+    JSON.stringify(signal)
   );
-
-  if (uniqueCandles.length < CONFIG.MIN_CANDLES) {
-    throw new Error(
-      `${timeframe}: INSUFFICIENT CLOSED CANDLES ` +
-      `(${uniqueCandles.length}/${CONFIG.MIN_CANDLES})`
-    );
-  }
-
-  return uniqueCandles;
 }
 
-async function fetchSpread(env: Env): Promise<number> {
-  const base = (
-    env.BIQUOTE_BASE_URL || CONFIG.BASE_URL
-  ).replace(/\/$/, "");
-
-  const response = await fetch(
-    `${base}/${CONFIG.SYMBOL}?allowStale=false`,
-    {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000)
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `BIQUOTE PRICE HTTP ${response.status}`
-    );
-  }
-
-  const payload: unknown = await response.json();
-
-  if (!payload || typeof payload !== "object") {
-    throw new Error("INVALID BIQUOTE PRICE RESPONSE");
-  }
-
-  const data = payload as Record<string, unknown>;
-
-  const bid = Number(data.bid ?? data.bidPrice);
-  const ask = Number(data.ask ?? data.askPrice);
-
-  if (
-    !Number.isFinite(bid) ||
-    !Number.isFinite(ask) ||
-    bid <= 0 ||
-    ask < bid
-  ) {
-    throw new Error("INVALID BID/ASK DATA");
-  }
-
-  return Number((ask - bid).toFixed(3));
+function getUtcDay(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
-async function recordWait(
-  env: Env,
-  reason: string,
-  spread?: number
-): Promise<Response> {
-  await saveAnalysis(env, {
-    symbol: CONFIG.SYMBOL,
-    status: "WAIT",
-    reason,
-    timeframe: "M5",
-    spread
-  });
+async function canSendDailySignal(env: Env): Promise<boolean> {
+  const key = `elite:daily:${getUtcDay()}`;
 
-  return json({
-    status: "WAIT",
-    bot: CONFIG.BOT_NAME,
-    symbol: CONFIG.SYMBOL,
-    reason,
-    spread,
-    execution: "MANUAL MT5 ONLY"
-  });
+  const count =
+    await env.SIGNAL_KV.get<number>(key, "json") || 0;
+
+  return count < CONFIG.DAILY_SIGNAL_LIMIT;
+}
+
+async function registerDailySignal(env: Env): Promise<void> {
+  const key = `elite:daily:${getUtcDay()}`;
+
+  const count =
+    await env.SIGNAL_KV.get<number>(key, "json") || 0;
+
+  await env.SIGNAL_KV.put(
+    key,
+    JSON.stringify(count + 1),
+    { expirationTtl: 60 * 60 * 48 }
+  );
+}
+
+function signalFingerprint(signal: Signal): string {
+  return [
+    signal.symbol,
+    signal.direction,
+    signal.timeframe,
+    signal.entry.toFixed(2),
+    signal.stopLoss.toFixed(2),
+    signal.createdAt
+  ].join(":");
 }
 
 async function processEngineResult(
   env: Env,
   result: EngineResult,
   spread: number
-): Promise<Response> {
-  if (result.status === "WAIT") {
-    return recordWait(
-      env,
-      result.reason || "NO QUALIFIED SETUP",
+): Promise<void> {
+  const timestamp = new Date().toISOString();
+  const id = `${Date.now()}-${crypto.randomUUID()}`;
+
+  if (result.status !== "SIGNAL" || !result.signal) {
+    await saveAnalysis(env, {
+      id,
+      timestamp,
+      symbol: CONFIG.SYMBOL,
+      status: "WAIT",
+      timeframe: "M5",
+      reason: result.reason,
       spread
-    );
+    });
+
+    return;
   }
 
-  if (
-    result.status !== "SIGNAL" ||
-    !result.signal
-  ) {
-    throw new Error(
-      "ENGINE RETURNED INVALID SIGNAL RESULT"
-    );
+  const signal = result.signal;
+  const fingerprint = signalFingerprint(signal);
+  const dedupeKey = `elite:dedupe:${fingerprint}`;
+
+  const alreadySent =
+    await env.SIGNAL_KV.get(dedupeKey);
+
+  if (alreadySent) {
+    await saveAnalysis(env, {
+      id,
+      timestamp,
+      symbol: CONFIG.SYMBOL,
+      status: "WAIT",
+      timeframe: "M5",
+      reason: "DUPLICATE SIGNAL BLOCKED",
+      spread
+    });
+
+    return;
   }
 
-  const signal: Signal = result.signal;
+  if (!(await canSendDailySignal(env))) {
+    await saveAnalysis(env, {
+      id,
+      timestamp,
+      symbol: CONFIG.SYMBOL,
+      status: "WAIT",
+      timeframe: "M5",
+      reason: "DAILY SIGNAL LIMIT REACHED",
+      spread
+    });
 
-  if (
-    signal.direction !== "BUY" &&
-    signal.direction !== "SELL"
-  ) {
-    throw new Error("INVALID SIGNAL DIRECTION");
+    return;
   }
 
-  await saveAnalysis(env, {
-    symbol: CONFIG.SYMBOL,
-    status: signal.direction,
-    reason: result.reason,
-    timeframe: signal.timeframe,
-    score: signal.score,
-    entry: signal.entry,
-    stopLoss: signal.stopLoss,
-    takeProfit1: signal.takeProfit1,
-    takeProfit2: signal.takeProfit2,
-    spread
-  });
+  // Register before Discord to reduce duplicate notifications.
+  await env.SIGNAL_KV.put(
+    dedupeKey,
+    "sent",
+    { expirationTtl: CONFIG.SIGNAL_TTL }
+  );
 
+  await registerDailySignal(env);
   await saveSignal(env, signal);
 
-  let discord = {
-    success: false,
-    message: "DISCORD WEBHOOK NOT CONFIGURED"
-  };
+  await saveAnalysis(env, {
+    id,
+    timestamp,
+    symbol: CONFIG.SYMBOL,
+    status: "SIGNAL",
+    timeframe: "M5",
+    reason: "VALIDATED SIGNAL",
+    spread,
+    signal
+  });
 
   if (env.DISCORD_WEBHOOK_URL) {
     try {
-      discord = await sendDiscordSignal(
-        {
-          DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL
-        },
+      await sendDiscordSignal(
+        env.DISCORD_WEBHOOK_URL,
         signal
       );
     } catch (error) {
-      discord = {
-        success: false,
-        message: getError(error)
-      };
+      console.error("Discord signal error:", error);
     }
   }
-
-  return json({
-    status: "SIGNAL",
-    bot: CONFIG.BOT_NAME,
-    symbol: CONFIG.SYMBOL,
-    reason: result.reason,
-    signal,
-    discord,
-    execution: "MANUAL MT5 ONLY"
-  });
 }
 
-async function runEngine(env: Env): Promise<Response> {
+async function runEngine(env: Env): Promise<unknown> {
   try {
-    if (!env.SIGNAL_KV) {
-      throw new Error("SIGNAL_KV BINDING MISSING");
-    }
-
     const [h1, m15, m5, spread] = await Promise.all([
       fetchCandles(env, "1h"),
       fetchCandles(env, "15m"),
@@ -452,49 +482,53 @@ async function runEngine(env: Env): Promise<Response> {
       fetchSpread(env)
     ]);
 
-    if (spread > CONFIG.SPREAD_LIMIT) {
-      return recordWait(
-        env,
-        `SPREAD TOO HIGH: ${spread}`,
+    if (spread > CONFIG.MAX_SPREAD) {
+      const record: AnalysisRecord = {
+        id: `${Date.now()}-${crypto.randomUUID()}`,
+        timestamp: new Date().toISOString(),
+        symbol: CONFIG.SYMBOL,
+        status: "WAIT",
+        timeframe: "M5",
+        reason: `SPREAD TOO HIGH: ${spread}`,
         spread
-      );
+      };
+
+      await saveAnalysis(env, record);
+      return record;
     }
 
-    const result: EngineResult = generateSignal({
+    const result = generateSignal({
       h1,
       m15,
       m5,
-      spread,
-      now: Math.floor(Date.now() / 1000)
+      spread
     });
 
-    return await processEngineResult(
-      env,
-      result,
-      spread
-    );
+    await processEngineResult(env, result, spread);
 
+    return {
+      status: result.status,
+      reason: result.reason,
+      spread,
+      signal: result.signal || null
+    };
   } catch (error) {
-    const reason = getError(error);
-
-    try {
-      await saveAnalysis(env, {
-        symbol: CONFIG.SYMBOL,
-        status: "ERROR",
-        reason,
-        timeframe: "M5"
-      });
-    } catch {
-      // Preserve original error.
-    }
-
-    return json({
-      status: "ERROR",
-      bot: CONFIG.BOT_NAME,
+    const record: AnalysisRecord = {
+      id: `${Date.now()}-${crypto.randomUUID()}`,
+      timestamp: new Date().toISOString(),
       symbol: CONFIG.SYMBOL,
-      reason,
-      execution: "MANUAL MT5 ONLY"
-    }, 500);
+      status: "ERROR",
+      timeframe: "M5",
+      reason:
+        error instanceof Error
+          ? error.message
+          : "UNKNOWN ENGINE ERROR"
+    };
+
+    await saveAnalysis(env, record);
+    console.error("Engine error:", error);
+
+    return record;
   }
 }
 
@@ -505,108 +539,63 @@ async function handleRequest(
   const url = new URL(request.url);
   const path = url.pathname;
 
-  if (request.method === "OPTIONS") {
-    return new Response(null, {
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization"
-      }
-    });
-  }
-
-  if (path === "/" || path === "/health") {
+  if (path === "/health") {
     return json({
       status: "online",
       bot: CONFIG.BOT_NAME,
       symbol: CONFIG.SYMBOL,
-      strategy: "QUANTUM GOLD - ULTRA SELECTIVE",
+      provider: "Biquote",
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
+      strategy: "QUANTUM GOLD - ULTRA SELECTIVE",
       timeframes: ["H1", "M15", "M5"],
-      version: "INTELLIGENCE 2.0"
+      dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT
     });
   }
 
-  if (path === "/api/signal" && request.method === "GET") {
-    if (!env.SIGNAL_KV) {
-      return json({
-        status: "ERROR",
-        reason: "SIGNAL_KV BINDING MISSING"
-      }, 500);
-    }
-
+  if (path === "/api/signal") {
     const latest =
-      await env.SIGNAL_KV.get<AnalysisRecord>(
+      await env.SIGNAL_KV.get<Signal>(
         "elite:latest",
         "json"
       );
 
-    return json(latest ?? {
-      status: "WAIT",
-      reason: "WAITING FOR FIRST ENGINE ANALYSIS",
-      symbol: CONFIG.SYMBOL
+    return json({
+      status: latest ? "SIGNAL" : "WAIT",
+      signal: latest
     });
   }
 
-  if (path === "/api/history" && request.method === "GET") {
+  if (path === "/api/history") {
     const history =
       await env.SIGNAL_KV.get<Signal[]>(
         "elite:signals:history",
         "json"
-      ) ?? [];
+      ) || [];
 
-    return json({
-      status: "success",
-      symbol: CONFIG.SYMBOL,
-      count: history.length,
-      history
-    });
+    return json(history);
   }
 
-  if (
-    path === "/api/analysis-history" &&
-    request.method === "GET"
-  ) {
-    const history = await getAnalysisHistory(env);
-
-    return json({
-      status: "success",
-      symbol: CONFIG.SYMBOL,
-      count: history.length,
-      history
-    });
+  if (path === "/api/analysis-history") {
+    return json(await getAnalysisHistory(env));
   }
 
   if (path === "/api/run" && request.method === "POST") {
-    if (!env.ADMIN_TOKEN) {
-      return json({
-        error: "ADMIN TOKEN NOT CONFIGURED"
-      }, 503);
-    }
-
     const authorization =
       request.headers.get("Authorization");
 
-    if (authorization !== `Bearer ${env.ADMIN_TOKEN}`) {
+    if (
+      !env.ADMIN_TOKEN ||
+      authorization !== `Bearer ${env.ADMIN_TOKEN}`
+    ) {
       return json({ error: "UNAUTHORIZED" }, 401);
     }
 
-    return runEngine(env);
+    return json(await runEngine(env));
   }
 
-  return json({
-    status: "error",
-    message: "ENDPOINT NOT FOUND",
-    available: [
-      "/health",
-      "/api/signal",
-      "/api/history",
-      "/api/analysis-history",
-      "/api/run"
-    ]
-  }, 404);
+  return json({ error: "NOT FOUND" }, 404);
 }
 
 export default {
@@ -617,18 +606,25 @@ export default {
     try {
       return await handleRequest(request, env);
     } catch (error) {
-      return json({
-        status: "ERROR",
-        reason: getError(error)
-      }, 500);
+      console.error("Request error:", error);
+
+      return json(
+        {
+          error:
+            error instanceof Error
+              ? error.message
+              : "INTERNAL SERVER ERROR"
+        },
+        500
+      );
     }
   },
 
   async scheduled(
     _event: ScheduledController,
     env: Env,
-    _ctx: ExecutionContext
+    ctx: ExecutionContext
   ): Promise<void> {
-    await runEngine(env);
+    ctx.waitUntil(runEngine(env));
   }
 };
