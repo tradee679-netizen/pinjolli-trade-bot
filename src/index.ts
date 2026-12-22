@@ -1,6 +1,6 @@
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.1
+ * QUANTUM GOLD - INTELLIGENCE 4.2
  *
  * H1: Institutional Trend + Early Trend Regime
  * M15: Liquidity Sweep + Confirmed BOS
@@ -11,24 +11,28 @@
  *
  * NO ARTIFICIAL DAILY SIGNAL LIMIT
  * DUPLICATE PROTECTION ENABLED
- * NO FIXED WAITING INTERVAL
+ * DISCORD RETRY QUEUE ENABLED
  *
  * No guaranteed profits.
  * No automatic trading.
  */
+
 import {
   generateSignal,
   type Candle,
   type Signal,
   type EngineResult
 } from "./engine";
+
 import { sendDiscordSignal } from "./discord";
+
 interface Env {
   DISCORD_WEBHOOK_URL?: string;
   SIGNAL_KV: KVNamespace;
   ADMIN_TOKEN?: string;
   BIQUOTE_BASE_URL?: string;
 }
+
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
   SYMBOL: "XAUUSD",
@@ -39,9 +43,12 @@ const CONFIG = {
   MIN_CANDLES: 120,
   SIGNAL_TTL: 60 * 60 * 24 * 30,
   DEDUPE_TTL: 60 * 60 * 6,
-  LATEST_RESULT_TTL: 60 * 60 * 24
+  PENDING_DISCORD_TTL: 60 * 60 * 24,
+  PENDING_DISCORD_PREFIX: "elite:discord:pending:"
 };
+
 type Timeframe = "1h" | "15m" | "5m";
+
 interface AnalysisRecord {
   id: string;
   timestamp: string;
@@ -52,6 +59,7 @@ interface AnalysisRecord {
   spread?: number;
   signal?: Signal;
 }
+
 interface LatestResult {
   status: "SIGNAL" | "WAIT" | "ERROR";
   reason: string;
@@ -59,6 +67,13 @@ interface LatestResult {
   spread?: number;
   signal: Signal | null;
 }
+
+interface PendingDiscordRecord {
+  fingerprint: string;
+  signal: Signal;
+  createdAt: string;
+}
+
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -68,31 +83,39 @@ function json(data: unknown, status = 200): Response {
     }
   });
 }
+
 function getBaseUrl(env: Env): string {
   return (
     env.BIQUOTE_BASE_URL || CONFIG.DEFAULT_BASE_URL
   ).replace(/\/+$/, "");
 }
+
 function normalizeTime(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) {
     return Math.floor(value > 1e12 ? value / 1000 : value);
   }
+
   if (typeof value === "string") {
     const input = value.trim();
     if (!input) return 0;
+
     if (/^\d+(\.\d+)?$/.test(input)) {
       const numeric = Number(input);
       return Math.floor(
         numeric > 1e12 ? numeric / 1000 : numeric
       );
     }
+
     const parsed = Date.parse(input);
+
     return Number.isFinite(parsed)
       ? Math.floor(parsed / 1000)
       : 0;
   }
+
   return 0;
 }
+
 function isTrue(value: unknown): boolean {
   return (
     value === true ||
@@ -101,8 +124,10 @@ function isTrue(value: unknown): boolean {
     value === "true"
   );
 }
+
 function extractArray(payload: any): any[] {
   if (Array.isArray(payload)) return payload;
+
   const candidates = [
     payload?.bars,
     payload?.candles,
@@ -110,8 +135,10 @@ function extractArray(payload: any): any[] {
     payload?.ohlc,
     payload?.result
   ];
+
   for (const candidate of candidates) {
     if (Array.isArray(candidate)) return candidate;
+
     if (candidate && typeof candidate === "object") {
       for (const key of [
         "bars",
@@ -125,10 +152,13 @@ function extractArray(payload: any): any[] {
       }
     }
   }
+
   return [];
 }
+
 function parseCandle(row: any): Candle | null {
   if (!row || typeof row !== "object") return null;
+
   const timestamp = normalizeTime(
     row.openTime ??
     row.time ??
@@ -136,10 +166,12 @@ function parseCandle(row: any): Candle | null {
     row.date ??
     row.t
   );
+
   const open = Number(row.open ?? row.o);
   const high = Number(row.high ?? row.h);
   const low = Number(row.low ?? row.l);
   const close = Number(row.close ?? row.c);
+
   if (
     !timestamp ||
     !Number.isFinite(open) ||
@@ -149,6 +181,7 @@ function parseCandle(row: any): Candle | null {
   ) {
     return null;
   }
+
   if (
     open <= 0 ||
     high <= 0 ||
@@ -160,6 +193,7 @@ function parseCandle(row: any): Candle | null {
   ) {
     return null;
   }
+
   return {
     timestamp,
     open,
@@ -169,6 +203,7 @@ function parseCandle(row: any): Candle | null {
     isOpen: isTrue(row.isOpen)
   };
 }
+
 async function fetchCandles(
   env: Env,
   timeframe: Timeframe
@@ -176,46 +211,60 @@ async function fetchCandles(
   const url =
     `${getBaseUrl(env)}/${CONFIG.SYMBOL}/ohlc` +
     `?interval=${timeframe}&limit=250`;
+
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(12000)
   });
+
   if (!response.ok) {
     throw new Error(
       `Biquote ${timeframe} HTTP ${response.status}`
     );
   }
+
   const payload: any = await response.json();
   const rows = extractArray(payload);
+
   if (!rows.length) {
     throw new Error(
       `Biquote returned no candle array for ${timeframe}`
     );
   }
+
   const now = Math.floor(Date.now() / 1000);
   const unique = new Map<number, Candle>();
+
   for (const row of rows) {
     const candle = parseCandle(row);
+
     if (!candle || candle.isOpen) continue;
     if (candle.timestamp > now + 60) continue;
+
     unique.set(candle.timestamp, candle);
   }
+
   const candles = [...unique.values()].sort(
     (a, b) => a.timestamp - b.timestamp
   );
+
   if (candles.length < CONFIG.MIN_CANDLES) {
     throw new Error(
       `${timeframe}: INSUFFICIENT VALID CANDLES ` +
       `(${candles.length}/${CONFIG.MIN_CANDLES})`
     );
   }
+
   const latest = candles[candles.length - 1];
+
   const maxAge: Record<Timeframe, number> = {
     "1h": 7200,
     "15m": 1800,
     "5m": 600
   };
+
   const ageSeconds = now - latest.timestamp;
+
   if (
     ageSeconds < -60 ||
     ageSeconds > maxAge[timeframe]
@@ -224,27 +273,35 @@ async function fetchCandles(
       `${timeframe}: STALE DATA (${Math.round(ageSeconds)}s)`
     );
   }
+
   return candles;
 }
+
 async function fetchSpread(env: Env): Promise<number> {
   const url =
     `${getBaseUrl(env)}/${CONFIG.SYMBOL}?allowStale=false`;
+
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(10000)
   });
+
   if (!response.ok) {
     throw new Error(
       `Biquote price HTTP ${response.status}`
     );
   }
+
   const payload: any = await response.json();
+
   const bid = Number(
     payload?.bid ?? payload?.data?.bid
   );
+
   const ask = Number(
     payload?.ask ?? payload?.data?.ask
   );
+
   if (
     !Number.isFinite(bid) ||
     !Number.isFinite(ask) ||
@@ -254,30 +311,38 @@ async function fetchSpread(env: Env): Promise<number> {
   ) {
     throw new Error("INVALID BID/ASK DATA");
   }
+
   return Number((ask - bid).toFixed(3));
 }
+
 async function saveAnalysis(
   env: Env,
   record: AnalysisRecord
 ): Promise<void> {
   const key = `elite:analysis:${record.id}`;
+
   await env.SIGNAL_KV.put(
     key,
     JSON.stringify(record),
     { expirationTtl: CONFIG.SIGNAL_TTL }
   );
+
   const indexKey = "elite:analysis:index";
+
   const existing =
     await env.SIGNAL_KV.get<string[]>(indexKey, "json") || [];
+
   const updated = [
     record.id,
     ...existing.filter(id => id !== record.id)
   ].slice(0, CONFIG.ANALYSIS_LIMIT);
+
   await env.SIGNAL_KV.put(
     indexKey,
     JSON.stringify(updated)
   );
 }
+
 async function getAnalysisHistory(
   env: Env
 ): Promise<AnalysisRecord[]> {
@@ -286,24 +351,34 @@ async function getAnalysisHistory(
       "elite:analysis:index",
       "json"
     ) || [];
+
   const records: AnalysisRecord[] = [];
+
   for (const id of ids) {
     const record =
       await env.SIGNAL_KV.get<AnalysisRecord>(
         `elite:analysis:${id}`,
         "json"
       );
+
     if (record) records.push(record);
   }
+
   return records;
 }
+
 async function saveSignal(
   env: Env,
   signal: Signal
 ): Promise<void> {
   const historyKey = "elite:signals:history";
+
   const existing =
-    await env.SIGNAL_KV.get<Signal[]>(historyKey, "json") || [];
+    await env.SIGNAL_KV.get<Signal[]>(
+      historyKey,
+      "json"
+    ) || [];
+
   const updated = [
     signal,
     ...existing.filter(
@@ -314,15 +389,18 @@ async function saveSignal(
         )
     )
   ].slice(0, CONFIG.HISTORY_LIMIT);
+
   await env.SIGNAL_KV.put(
     historyKey,
     JSON.stringify(updated)
   );
+
   await env.SIGNAL_KV.put(
     "elite:latest",
     JSON.stringify(signal)
   );
 }
+
 function signalFingerprint(signal: Signal): string {
   return [
     signal.symbol,
@@ -334,6 +412,14 @@ function signalFingerprint(signal: Signal): string {
     signal.takeProfit2.toFixed(2)
   ].join(":");
 }
+
+function pendingDiscordKey(fingerprint: string): string {
+  return (
+    CONFIG.PENDING_DISCORD_PREFIX +
+    encodeURIComponent(fingerprint)
+  );
+}
+
 async function saveLatestResult(
   env: Env,
   result: LatestResult
@@ -341,9 +427,100 @@ async function saveLatestResult(
   await env.SIGNAL_KV.put(
     "elite:latest:result",
     JSON.stringify(result),
-    { expirationTtl: CONFIG.LATEST_RESULT_TTL }
+    { expirationTtl: 60 * 60 * 24 }
   );
 }
+
+/**
+ * Sends a pending Discord notification.
+ * The pending record is deleted only after Discord confirms success.
+ */
+async function deliverPendingDiscord(
+  env: Env,
+  key: string
+): Promise<boolean> {
+  if (!env.DISCORD_WEBHOOK_URL) {
+    console.error("Discord webhook is missing.");
+    return false;
+  }
+
+  const pending =
+    await env.SIGNAL_KV.get<PendingDiscordRecord>(
+      key,
+      "json"
+    );
+
+  if (!pending) return false;
+
+  try {
+    const result = await sendDiscordSignal(
+      {
+        DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL
+      },
+      pending.signal
+    );
+
+    if (!result.success) {
+      console.error(
+        "Discord delivery failed; will retry:",
+        result.message
+      );
+
+      return false;
+    }
+
+    const dedupeKey =
+      `elite:dedupe:${pending.fingerprint}`;
+
+    await env.SIGNAL_KV.put(
+      dedupeKey,
+      "sent",
+      { expirationTtl: CONFIG.DEDUPE_TTL }
+    );
+
+    await env.SIGNAL_KV.delete(key);
+
+    console.log(
+      "Discord notification delivered successfully."
+    );
+
+    return true;
+  } catch (error) {
+    console.error(
+      "Discord delivery exception; will retry:",
+      error
+    );
+
+    return false;
+  }
+}
+
+/**
+ * Retries previously failed Discord notifications.
+ * This runs during every scheduled engine cycle.
+ */
+async function retryPendingDiscord(
+  env: Env
+): Promise<void> {
+  if (!env.DISCORD_WEBHOOK_URL) return;
+
+  try {
+    const pending = await env.SIGNAL_KV.list({
+      prefix: CONFIG.PENDING_DISCORD_PREFIX,
+      limit: 50
+    });
+
+    for (const item of pending.keys) {
+      await deliverPendingDiscord(env, item.name);
+    }
+  } catch (error) {
+    console.error(
+      "Discord retry queue error:",
+      error
+    );
+  }
+}
+
 async function processEngineResult(
   env: Env,
   result: EngineResult,
@@ -351,6 +528,7 @@ async function processEngineResult(
 ): Promise<void> {
   const timestamp = new Date().toISOString();
   const id = `${Date.now()}-${crypto.randomUUID()}`;
+
   if (result.status !== "SIGNAL" || !result.signal) {
     await saveAnalysis(env, {
       id,
@@ -361,6 +539,7 @@ async function processEngineResult(
       reason: result.reason,
       spread
     });
+
     await saveLatestResult(env, {
       status: "WAIT",
       reason: result.reason,
@@ -368,14 +547,20 @@ async function processEngineResult(
       spread,
       signal: null
     });
+
     return;
   }
+
   const signal = result.signal;
   const fingerprint = signalFingerprint(signal);
+
   const dedupeKey = `elite:dedupe:${fingerprint}`;
+  const pendingKey = pendingDiscordKey(fingerprint);
+
   const alreadySent =
     await env.SIGNAL_KV.get(dedupeKey);
-  if (alreadySent) {
+
+  if (alreadySent === "sent") {
     await saveAnalysis(env, {
       id,
       timestamp,
@@ -385,6 +570,7 @@ async function processEngineResult(
       reason: "DUPLICATE SIGNAL BLOCKED",
       spread
     });
+
     await saveLatestResult(env, {
       status: "WAIT",
       reason: "DUPLICATE SIGNAL BLOCKED",
@@ -392,16 +578,42 @@ async function processEngineResult(
       spread,
       signal: null
     });
+
     return;
   }
-  // No daily signal limit.
-  // Duplicate protection remains active.
+
+  const existingPending =
+    await env.SIGNAL_KV.get(pendingKey);
+
+  if (existingPending) {
+    await saveLatestResult(env, {
+      status: "SIGNAL",
+      reason: "SIGNAL PENDING DISCORD DELIVERY",
+      timestamp,
+      spread,
+      signal
+    });
+
+    return;
+  }
+
+  const pendingRecord: PendingDiscordRecord = {
+    fingerprint,
+    signal,
+    createdAt: timestamp
+  };
+
+  // Store the notification before attempting delivery.
+  // Failed deliveries remain in KV for future retries.
   await env.SIGNAL_KV.put(
-    dedupeKey,
-    "sent",
-    { expirationTtl: CONFIG.DEDUPE_TTL }
+    pendingKey,
+    JSON.stringify(pendingRecord),
+    { expirationTtl: CONFIG.PENDING_DISCORD_TTL }
   );
+
+  // No artificial daily signal limit.
   await saveSignal(env, signal);
+
   await saveAnalysis(env, {
     id,
     timestamp,
@@ -412,6 +624,7 @@ async function processEngineResult(
     spread,
     signal
   });
+
   await saveLatestResult(env, {
     status: "SIGNAL",
     reason: result.reason,
@@ -419,33 +632,22 @@ async function processEngineResult(
     spread,
     signal
   });
-  if (env.DISCORD_WEBHOOK_URL) {
-    try {
-      const discordResult = await sendDiscordSignal(
-        {
-          DISCORD_WEBHOOK_URL: env.DISCORD_WEBHOOK_URL
-        },
-        signal
-      );
-      if (!discordResult.success) {
-        console.error(
-          "Discord notification failed:",
-          discordResult.message
-        );
-      }
-    } catch (error) {
-      console.error("Discord signal error:", error);
-    }
-  }
+
+  await deliverPendingDiscord(env, pendingKey);
 }
+
 async function runEngine(env: Env): Promise<unknown> {
   try {
+    // Retry previous Discord failures first.
+    await retryPendingDiscord(env);
+
     const [h1, m15, m5, spread] = await Promise.all([
       fetchCandles(env, "1h"),
       fetchCandles(env, "15m"),
       fetchCandles(env, "5m"),
       fetchSpread(env)
     ]);
+
     if (spread > CONFIG.MAX_SPREAD) {
       const record: AnalysisRecord = {
         id: `${Date.now()}-${crypto.randomUUID()}`,
@@ -456,7 +658,9 @@ async function runEngine(env: Env): Promise<unknown> {
         reason: `SPREAD TOO HIGH: ${spread}`,
         spread
       };
+
       await saveAnalysis(env, record);
+
       await saveLatestResult(env, {
         status: "WAIT",
         reason: record.reason,
@@ -464,15 +668,19 @@ async function runEngine(env: Env): Promise<unknown> {
         spread,
         signal: null
       });
+
       return record;
     }
+
     const result = generateSignal({
       h1,
       m15,
       m5,
       spread
     });
+
     await processEngineResult(env, result, spread);
+
     return {
       status: result.status,
       reason: result.reason,
@@ -491,23 +699,29 @@ async function runEngine(env: Env): Promise<unknown> {
           ? error.message
           : "UNKNOWN ENGINE ERROR"
     };
+
     await saveAnalysis(env, record);
+
     await saveLatestResult(env, {
       status: "ERROR",
       reason: record.reason,
       timestamp: record.timestamp,
       signal: null
     });
+
     console.error("Engine error:", error);
+
     return record;
   }
 }
+
 async function handleRequest(
   request: Request,
   env: Env
 ): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
+
   if (path === "/health") {
     return json({
       status: "online",
@@ -517,54 +731,65 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 4.1",
+      strategy: "QUANTUM GOLD - INTELLIGENCE 4.2",
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
       duplicateProtection: true,
       duplicateProtectionHours: 6,
+      discordRetryQueue: true,
+      discordRetryTtlHours: 24,
       fixedSignalInterval: false
     });
   }
+
   if (path === "/api/signal") {
     const latest =
       await env.SIGNAL_KV.get<LatestResult>(
         "elite:latest:result",
         "json"
       );
-    if (latest) {
-      return json(latest);
-    }
+
+    if (latest) return json(latest);
+
     return json({
       status: "WAIT",
       reason: "NO RECENT ENGINE ANALYSIS",
       signal: null
     });
   }
+
   if (path === "/api/history") {
     const history =
       await env.SIGNAL_KV.get<Signal[]>(
         "elite:signals:history",
         "json"
       ) || [];
+
     return json(history);
   }
+
   if (path === "/api/analysis-history") {
     return json(await getAnalysisHistory(env));
   }
+
   if (path === "/api/run" && request.method === "POST") {
     const authorization =
       request.headers.get("Authorization");
+
     if (
       !env.ADMIN_TOKEN ||
       authorization !== `Bearer ${env.ADMIN_TOKEN}`
     ) {
       return json({ error: "UNAUTHORIZED" }, 401);
     }
+
     return json(await runEngine(env));
   }
+
   return json({ error: "NOT FOUND" }, 404);
 }
+
 export default {
   async fetch(
     request: Request,
@@ -574,6 +799,7 @@ export default {
       return await handleRequest(request, env);
     } catch (error) {
       console.error("Request error:", error);
+
       return json(
         {
           error:
@@ -585,6 +811,7 @@ export default {
       );
     }
   },
+
   async scheduled(
     _event: ScheduledController,
     env: Env,
