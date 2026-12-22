@@ -11,9 +11,9 @@
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
- * Duplicate protection
- * Minimum 60 minutes between signals
- * Maximum 5 signals per UTC day
+ * UNIQUE SIGNAL PROTECTION
+ * MAXIMUM 5 UNIQUE SIGNALS PER UTC DAY
+ * NO FIXED WAITING INTERVAL
  *
  * No guaranteed profits.
  * No automatic trading.
@@ -46,7 +46,6 @@ const CONFIG = {
   SIGNAL_TTL: 60 * 60 * 24 * 30,
   DEDUPE_TTL: 60 * 60 * 6,
   DAILY_SIGNAL_LIMIT: 5,
-  MIN_SIGNAL_INTERVAL_SECONDS: 60 * 60,
   LATEST_RESULT_TTL: 60 * 60 * 24
 };
 
@@ -401,32 +400,6 @@ function getUtcDay(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-async function canSendDailySignal(
-  env: Env
-): Promise<boolean> {
-  const key = `elite:daily:${getUtcDay()}`;
-
-  const count =
-    await env.SIGNAL_KV.get<number>(key, "json") || 0;
-
-  return count < CONFIG.DAILY_SIGNAL_LIMIT;
-}
-
-async function registerDailySignal(
-  env: Env
-): Promise<void> {
-  const key = `elite:daily:${getUtcDay()}`;
-
-  const count =
-    await env.SIGNAL_KV.get<number>(key, "json") || 0;
-
-  await env.SIGNAL_KV.put(
-    key,
-    JSON.stringify(count + 1),
-    { expirationTtl: 60 * 60 * 48 }
-  );
-}
-
 function signalFingerprint(signal: Signal): string {
   return [
     signal.symbol,
@@ -439,33 +412,51 @@ function signalFingerprint(signal: Signal): string {
   ].join(":");
 }
 
-async function canSendByInterval(
+/**
+ * New versioned daily counter.
+ * Counts unique signal configurations only.
+ * Old daily counters are not reused.
+ */
+async function getDailyFingerprints(
   env: Env
-): Promise<boolean> {
-  const lastSignalAt =
-    await env.SIGNAL_KV.get<number>(
-      "elite:last:signal:time",
-      "json"
-    );
-
-  if (!lastSignalAt) return true;
-
-  const now = Math.floor(Date.now() / 1000);
+): Promise<string[]> {
+  const key = `elite:v2:daily:${getUtcDay()}`;
 
   return (
-    now - lastSignalAt >=
-    CONFIG.MIN_SIGNAL_INTERVAL_SECONDS
-  );
+    await env.SIGNAL_KV.get<string[]>(key, "json")
+  ) || [];
 }
 
-async function registerSignalTime(
-  env: Env
+async function canSendDailySignal(
+  env: Env,
+  fingerprint: string
+): Promise<boolean> {
+  const fingerprints = await getDailyFingerprints(env);
+
+  if (fingerprints.includes(fingerprint)) {
+    return false;
+  }
+
+  return fingerprints.length < CONFIG.DAILY_SIGNAL_LIMIT;
+}
+
+async function registerDailySignal(
+  env: Env,
+  fingerprint: string
 ): Promise<void> {
+  const key = `elite:v2:daily:${getUtcDay()}`;
+
+  const fingerprints = await getDailyFingerprints(env);
+
+  if (fingerprints.includes(fingerprint)) {
+    return;
+  }
+
+  const updated = [...fingerprints, fingerprint];
+
   await env.SIGNAL_KV.put(
-    "elite:last:signal:time",
-    JSON.stringify(
-      Math.floor(Date.now() / 1000)
-    ),
+    key,
+    JSON.stringify(updated),
     { expirationTtl: 60 * 60 * 48 }
   );
 }
@@ -515,6 +506,7 @@ async function processEngineResult(
   const fingerprint = signalFingerprint(signal);
   const dedupeKey = `elite:dedupe:${fingerprint}`;
 
+  // Block an identical signal configuration.
   const alreadySent =
     await env.SIGNAL_KV.get(dedupeKey);
 
@@ -540,29 +532,9 @@ async function processEngineResult(
     return;
   }
 
-  if (!(await canSendByInterval(env))) {
-    await saveAnalysis(env, {
-      id,
-      timestamp,
-      symbol: CONFIG.SYMBOL,
-      status: "WAIT",
-      timeframe: "M5",
-      reason: "MINIMUM 60 MINUTES BETWEEN SIGNALS",
-      spread
-    });
-
-    await saveLatestResult(env, {
-      status: "WAIT",
-      reason: "MINIMUM 60 MINUTES BETWEEN SIGNALS",
-      timestamp,
-      spread,
-      signal: null
-    });
-
-    return;
-  }
-
-  if (!(await canSendDailySignal(env))) {
+  // Allow up to five unique signal configurations per UTC day.
+  // There is no fixed waiting interval between signals.
+  if (!(await canSendDailySignal(env, fingerprint))) {
     await saveAnalysis(env, {
       id,
       timestamp,
@@ -584,14 +556,14 @@ async function processEngineResult(
     return;
   }
 
+  // Register the accepted configuration.
   await env.SIGNAL_KV.put(
     dedupeKey,
     "sent",
     { expirationTtl: CONFIG.DEDUPE_TTL }
   );
 
-  await registerDailySignal(env);
-  await registerSignalTime(env);
+  await registerDailySignal(env, fingerprint);
   await saveSignal(env, signal);
 
   await saveAnalysis(env, {
@@ -729,7 +701,9 @@ async function handleRequest(
       strategy: "QUANTUM GOLD - INTELLIGENCE 2.2",
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT,
-      minimumSignalIntervalMinutes: 60
+      dailyLimitType: "UNIQUE SIGNALS ONLY",
+      duplicateProtection: true,
+      fixedSignalInterval: false
     });
   }
 
