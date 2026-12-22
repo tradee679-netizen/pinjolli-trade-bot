@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * INTELLIGENCE 2.0
+ * INTELLIGENCE 2.2
  * QUANTUM GOLD REGIME ENGINE
  *
  * Detects:
@@ -100,30 +100,57 @@ function cleanCandles(
     .slice(-CONFIG.MAX_CANDLES);
 }
 
-function calculateEMA(
+/**
+ * Builds the complete EMA series from one consistent
+ * starting point. This allows a fair comparison between
+ * current EMA and previous EMA values.
+ */
+function calculateEMASeries(
   values: number[],
   period: number
-): number {
+): number[] {
+  const result = new Array<number>(
+    values.length
+  ).fill(NaN);
+
   if (
-    values.length < period ||
-    period <= 0
+    period <= 0 ||
+    values.length < period
   ) {
-    return NaN;
+    return result;
   }
 
   const multiplier = 2 / (period + 1);
 
-  let ema = values
-    .slice(0, period)
-    .reduce((sum, value) => sum + value, 0) / period;
+  let currentEMA =
+    values
+      .slice(0, period)
+      .reduce((sum, value) => sum + value, 0) /
+    period;
+
+  result[period - 1] = currentEMA;
 
   for (let i = period; i < values.length; i++) {
-    ema =
+    currentEMA =
       values[i] * multiplier +
-      ema * (1 - multiplier);
+      currentEMA * (1 - multiplier);
+
+    result[i] = currentEMA;
   }
 
-  return ema;
+  return result;
+}
+
+function calculateEMA(
+  values: number[],
+  period: number
+): number {
+  const series = calculateEMASeries(
+    values,
+    period
+  );
+
+  return series[series.length - 1] ?? NaN;
 }
 
 function calculateTrueRanges(
@@ -157,17 +184,21 @@ function calculateATR(
     return NaN;
   }
 
-  let atr =
-    tr.slice(0, period).reduce((a, b) => a + b, 0) /
-    period;
+  let currentATR =
+    tr.slice(0, period).reduce(
+      (sum, value) => sum + value,
+      0
+    ) / period;
 
   for (let i = period; i < tr.length; i++) {
-    atr =
-      (atr * (period - 1) + tr[i]) /
-      period;
+    currentATR =
+      (
+        currentATR * (period - 1) +
+        tr[i]
+      ) / period;
   }
 
-  return atr;
+  return currentATR;
 }
 
 function calculateADX(
@@ -273,19 +304,21 @@ function calculateADX(
     return NaN;
   }
 
-  let adx =
+  let currentADX =
     dxValues
       .slice(0, period)
       .reduce((a, b) => a + b, 0) /
     period;
 
   for (let i = period; i < dxValues.length; i++) {
-    adx =
-      (adx * (period - 1) + dxValues[i]) /
-      period;
+    currentADX =
+      (
+        currentADX * (period - 1) +
+        dxValues[i]
+      ) / period;
   }
 
-  return adx;
+  return currentADX;
 }
 
 function calculateEfficiencyRatio(
@@ -324,7 +357,10 @@ function calculateRangePercent(
 ): number {
   const recent = candles.slice(-period);
 
-  if (recent.length < period || price <= 0) {
+  if (
+    recent.length < period ||
+    price <= 0
+  ) {
     return NaN;
   }
 
@@ -344,7 +380,10 @@ function clamp(
   min: number,
   max: number
 ): number {
-  return Math.max(min, Math.min(max, value));
+  return Math.max(
+    min,
+    Math.min(max, value)
+  );
 }
 
 export function detectMarketRegime(
@@ -380,22 +419,27 @@ export function detectMarketRegime(
   const closes = candles.map(c => c.close);
   const last = candles[candles.length - 1];
 
-  const emaFast = calculateEMA(
+  const emaFastSeries = calculateEMASeries(
     closes,
     CONFIG.EMA_FAST
   );
+
+  const emaFast =
+    emaFastSeries[emaFastSeries.length - 1];
+
+  const previousIndex =
+    emaFastSeries.length -
+    1 -
+    CONFIG.EMA_SLOPE_LOOKBACK;
+
+  const previousFast =
+    previousIndex >= 0
+      ? emaFastSeries[previousIndex]
+      : NaN;
 
   const emaSlow = calculateEMA(
     closes,
     CONFIG.EMA_SLOW
-  );
-
-  const previousFast = calculateEMA(
-    closes.slice(
-      0,
-      -CONFIG.EMA_SLOPE_LOOKBACK
-    ),
-    CONFIG.EMA_FAST
   );
 
   const atr = calculateATR(
