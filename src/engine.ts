@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.3
+ * QUANTUM GOLD - INTELLIGENCE 4.4
  *
  * H1: Trend + market regime
  * M15: Liquidity sweep + confirmed BOS
@@ -70,6 +70,11 @@ interface FVGSetup {
   retestIndex: number;
   gapATR: number;
   rejectionStrength: number;
+}
+
+interface Quote {
+  bid?: number;
+  ask?: number;
 }
 
 const CONFIG = {
@@ -440,7 +445,6 @@ function findFVG(
 
     const gapATR = gapSize / currentATR;
 
-    // Search only the latest one or two closed candles for a retest.
     const earliestRetest = Math.max(
       i + 1,
       latest - CONFIG.MAX_RETEST_AGE
@@ -496,9 +500,6 @@ function findFVG(
         continue;
       }
 
-      const rejectionStrength =
-        candleBodyRatio(retest);
-
       return {
         direction,
         low,
@@ -507,7 +508,7 @@ function findFVG(
         formationIndex: i,
         retestIndex,
         gapATR,
-        rejectionStrength
+        rejectionStrength: candleBodyRatio(retest)
       };
     }
   }
@@ -527,13 +528,11 @@ function calculateScore(
   const body = Math.abs(
     displacement.close - displacement.open
   );
+
   const bodyATR = body / currentATR;
   const bodyRatio = candleBodyRatio(displacement);
+  const retestAge = m5.length - 1 - zone.retestIndex;
 
-  const retestAge =
-    m5.length - 1 - zone.retestIndex;
-
-  // Each component represents observable setup evidence.
   const regimePoints = Math.min(
     20,
     Math.max(0, regimeConfidence * 0.20)
@@ -590,6 +589,8 @@ export function generateSignal(input: {
   m15: Candle[];
   m5: Candle[];
   spread: number;
+  bid?: number;
+  ask?: number;
 }): EngineResult {
   const now = Math.floor(Date.now() / 1000);
 
@@ -626,6 +627,29 @@ export function generateSignal(input: {
     input.spread > CONFIG.MAX_SPREAD
   ) {
     return wait("SPREAD ABOVE MAXIMUM RISK LIMIT");
+  }
+
+  const hasBidAsk =
+    valid(input.bid ?? NaN) &&
+    valid(input.ask ?? NaN) &&
+    (input.bid ?? 0) > 0 &&
+    (input.ask ?? 0) >= (input.bid ?? 0);
+
+  if (
+    input.bid !== undefined ||
+    input.ask !== undefined
+  ) {
+    if (!hasBidAsk) {
+      return wait("INVALID BID/ASK QUOTE");
+    }
+
+    const quoteSpread = (input.ask! - input.bid!);
+
+    if (
+      Math.abs(quoteSpread - input.spread) > 0.02
+    ) {
+      return wait("BID/ASK SPREAD VALIDATION FAILED");
+    }
   }
 
   const regimeCandles: RegimeCandle[] = h1.map(c => ({
@@ -691,11 +715,16 @@ export function generateSignal(input: {
     );
   }
 
-  const retest = m5[zone.retestIndex];
   const latestM5 = m5[m5.length - 1];
 
-  // The retest must still be current; do not chase an old entry.
-  const entry = latestM5.close;
+  // Use executable-side quote when available:
+  // BUY enters at ASK; SELL enters at BID.
+  // Until index.ts supplies quotes, retain a backward-compatible close fallback.
+  const entry = hasBidAsk
+    ? sweep.direction === "BUY"
+      ? input.ask!
+      : input.bid!
+    : latestM5.close;
 
   if (!valid(entry) || entry <= 0) {
     return wait("INVALID ENTRY PRICE");
@@ -707,10 +736,9 @@ export function generateSignal(input: {
     Math.abs(entry - midpoint) >
     currentATR * CONFIG.MAX_ENTRY_DISTANCE_ATR
   ) {
-    return wait("PRICE MOVED TOO FAR FROM FVG RETEST");
+    return wait("LIVE ENTRY PRICE MOVED TOO FAR FROM FVG RETEST");
   }
 
-  // The current candle must not have invalidated the retest.
   if (
     sweep.direction === "BUY" &&
     latestM5.close < zone.low
@@ -795,7 +823,7 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 4.3",
+      "QUANTUM GOLD INTELLIGENCE 4.4",
       "H1 EMA20 EMA50 DIRECTIONAL ALIGNMENT",
       "H1 MARKET REGIME VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
@@ -806,18 +834,22 @@ export function generateSignal(input: {
       "M5 THREE-CANDLE FAIR VALUE GAP",
       "M5 RECENT FVG RETEST VALIDATION",
       "M5 DIRECTIONAL REJECTION",
+      hasBidAsk
+        ? "LIVE BID ASK EXECUTION-SIDE ENTRY REFERENCE"
+        : "CANDLE CLOSE ENTRY FALLBACK - QUOTE NOT PROVIDED",
       "EVIDENCE-BASED SETUP QUALITY SCORE",
       "STRUCTURAL STOP LOSS",
       "TP1 2.5R",
       "TP2 4R",
-      "SPREAD AND DATA FRESHNESS PROTECTION"
+      "SPREAD AND DATA FRESHNESS PROTECTION",
+      "MANUAL MT5 EXECUTION ONLY"
     ],
     createdAt: now
   };
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 4.3 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 4.4 SETUP CONFIRMED",
     signal
   };
 }
