@@ -11,6 +11,10 @@
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
+ * Duplicate protection
+ * Minimum 60 minutes between signals
+ * Maximum 5 signals per UTC day
+ *
  * No guaranteed profits.
  * No automatic trading.
  */
@@ -40,7 +44,9 @@ const CONFIG = {
   MAX_SPREAD: 0.75,
   MIN_CANDLES: 120,
   SIGNAL_TTL: 60 * 60 * 24 * 30,
+  DEDUPE_TTL: 60 * 60 * 6,
   DAILY_SIGNAL_LIMIT: 5,
+  MIN_SIGNAL_INTERVAL_SECONDS: 60 * 60,
   LATEST_RESULT_TTL: 60 * 60 * 24
 };
 
@@ -428,8 +434,40 @@ function signalFingerprint(signal: Signal): string {
     signal.timeframe,
     signal.entry.toFixed(2),
     signal.stopLoss.toFixed(2),
-    signal.createdAt
+    signal.takeProfit1.toFixed(2),
+    signal.takeProfit2.toFixed(2)
   ].join(":");
+}
+
+async function canSendByInterval(
+  env: Env
+): Promise<boolean> {
+  const lastSignalAt =
+    await env.SIGNAL_KV.get<number>(
+      "elite:last:signal:time",
+      "json"
+    );
+
+  if (!lastSignalAt) return true;
+
+  const now = Math.floor(Date.now() / 1000);
+
+  return (
+    now - lastSignalAt >=
+    CONFIG.MIN_SIGNAL_INTERVAL_SECONDS
+  );
+}
+
+async function registerSignalTime(
+  env: Env
+): Promise<void> {
+  await env.SIGNAL_KV.put(
+    "elite:last:signal:time",
+    JSON.stringify(
+      Math.floor(Date.now() / 1000)
+    ),
+    { expirationTtl: 60 * 60 * 48 }
+  );
 }
 
 async function saveLatestResult(
@@ -502,6 +540,28 @@ async function processEngineResult(
     return;
   }
 
+  if (!(await canSendByInterval(env))) {
+    await saveAnalysis(env, {
+      id,
+      timestamp,
+      symbol: CONFIG.SYMBOL,
+      status: "WAIT",
+      timeframe: "M5",
+      reason: "MINIMUM 60 MINUTES BETWEEN SIGNALS",
+      spread
+    });
+
+    await saveLatestResult(env, {
+      status: "WAIT",
+      reason: "MINIMUM 60 MINUTES BETWEEN SIGNALS",
+      timestamp,
+      spread,
+      signal: null
+    });
+
+    return;
+  }
+
   if (!(await canSendDailySignal(env))) {
     await saveAnalysis(env, {
       id,
@@ -527,10 +587,11 @@ async function processEngineResult(
   await env.SIGNAL_KV.put(
     dedupeKey,
     "sent",
-    { expirationTtl: CONFIG.SIGNAL_TTL }
+    { expirationTtl: CONFIG.DEDUPE_TTL }
   );
 
   await registerDailySignal(env);
+  await registerSignalTime(env);
   await saveSignal(env, signal);
 
   await saveAnalysis(env, {
@@ -667,7 +728,8 @@ async function handleRequest(
       kv: Boolean(env.SIGNAL_KV),
       strategy: "QUANTUM GOLD - INTELLIGENCE 2.2",
       timeframes: ["H1", "M15", "M5"],
-      dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT
+      dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT,
+      minimumSignalIntervalMinutes: 60
     });
   }
 
