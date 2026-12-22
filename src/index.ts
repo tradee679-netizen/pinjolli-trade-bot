@@ -1,17 +1,17 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 3.0
+ * QUANTUM GOLD - INTELLIGENCE 4.0
  *
- * H1: Institutional Trend
- * M15: Liquidity Sweep + Market Structure Shift
- * M5: Displacement + Fair Value Gap Retracement
+ * H1: Institutional Trend + Market Regime
+ * M15: Liquidity Sweep + Confirmed BOS
+ * M5: Displacement + FVG + Retest
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
- * UNIQUE SIGNAL PROTECTION
- * MAXIMUM 5 UNIQUE SIGNALS PER UTC DAY
+ * NO ARTIFICIAL DAILY SIGNAL LIMIT
+ * DUPLICATE PROTECTION ENABLED
  * NO FIXED WAITING INTERVAL
  *
  * No guaranteed profits.
@@ -38,13 +38,15 @@ const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
+
   HISTORY_LIMIT: 50,
   ANALYSIS_LIMIT: 50,
+
   MAX_SPREAD: 0.75,
   MIN_CANDLES: 120,
+
   SIGNAL_TTL: 60 * 60 * 24 * 30,
   DEDUPE_TTL: 60 * 60 * 6,
-  DAILY_SIGNAL_LIMIT: 5,
   LATEST_RESULT_TTL: 60 * 60 * 24
 };
 
@@ -395,10 +397,6 @@ async function saveSignal(
   );
 }
 
-function getUtcDay(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function signalFingerprint(signal: Signal): string {
   return [
     signal.symbol,
@@ -409,50 +407,6 @@ function signalFingerprint(signal: Signal): string {
     signal.takeProfit1.toFixed(2),
     signal.takeProfit2.toFixed(2)
   ].join(":");
-}
-
-async function getDailyFingerprints(
-  env: Env
-): Promise<string[]> {
-  const key = `elite:v2:daily:${getUtcDay()}`;
-
-  return (
-    await env.SIGNAL_KV.get<string[]>(key, "json")
-  ) || [];
-}
-
-async function canSendDailySignal(
-  env: Env,
-  fingerprint: string
-): Promise<boolean> {
-  const fingerprints = await getDailyFingerprints(env);
-
-  if (fingerprints.includes(fingerprint)) {
-    return false;
-  }
-
-  return fingerprints.length < CONFIG.DAILY_SIGNAL_LIMIT;
-}
-
-async function registerDailySignal(
-  env: Env,
-  fingerprint: string
-): Promise<void> {
-  const key = `elite:v2:daily:${getUtcDay()}`;
-
-  const fingerprints = await getDailyFingerprints(env);
-
-  if (fingerprints.includes(fingerprint)) {
-    return;
-  }
-
-  const updated = [...fingerprints, fingerprint];
-
-  await env.SIGNAL_KV.put(
-    key,
-    JSON.stringify(updated),
-    { expirationTtl: 60 * 60 * 48 }
-  );
 }
 
 async function saveLatestResult(
@@ -525,27 +479,8 @@ async function processEngineResult(
     return;
   }
 
-  if (!(await canSendDailySignal(env, fingerprint))) {
-    await saveAnalysis(env, {
-      id,
-      timestamp,
-      symbol: CONFIG.SYMBOL,
-      status: "WAIT",
-      timeframe: "M5",
-      reason: "DAILY SIGNAL LIMIT REACHED",
-      spread
-    });
-
-    await saveLatestResult(env, {
-      status: "WAIT",
-      reason: "DAILY SIGNAL LIMIT REACHED",
-      timestamp,
-      spread,
-      signal: null
-    });
-
-    return;
-  }
+  // No daily signal limit.
+  // Only duplicate protection remains active.
 
   await env.SIGNAL_KV.put(
     dedupeKey,
@@ -553,7 +488,6 @@ async function processEngineResult(
     { expirationTtl: CONFIG.DEDUPE_TTL }
   );
 
-  await registerDailySignal(env, fingerprint);
   await saveSignal(env, signal);
 
   await saveAnalysis(env, {
@@ -688,11 +622,12 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 3.0",
+      strategy: "QUANTUM GOLD - INTELLIGENCE 4.0",
       timeframes: ["H1", "M15", "M5"],
-      dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT,
-      dailyLimitType: "UNIQUE SIGNALS ONLY",
+      dailySignalLimit: null,
+      dailyLimitType: "NO DAILY LIMIT",
       duplicateProtection: true,
+      duplicateProtectionHours: 6,
       fixedSignalInterval: false
     });
   }
