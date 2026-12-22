@@ -5,7 +5,7 @@
  * QUANTUM GOLD ENGINE
  *
  * H1: Institutional Trend
- * M15: Liquidity Sweep + Market Structure Shift
+ * M15: External Liquidity Sweep + Internal Market Structure Shift
  * M5: Displacement + Fair Value Gap Retracement
  *
  * XAUUSD | Manual MT5 ONLY
@@ -63,7 +63,12 @@ interface SweepResult {
   direction: Direction;
   sweepIndex: number;
   bosIndex: number;
+
+  // Internal structure level that BOS must break.
   swingLevel: number;
+
+  // External liquidity level that was swept.
+  liquidityLevel: number;
 }
 
 const CONFIG = {
@@ -92,8 +97,15 @@ const CONFIG = {
 
   MAX_ENTRY_DISTANCE_ATR: 0.65,
 
+  // External liquidity sweep.
   SWEEP_LOOKBACK: 12,
+
+  // External structure lookback.
   SWING_LOOKBACK: 12,
+
+  // Internal structure used for MSS/BOS.
+  INTERNAL_STRUCTURE_LOOKBACK: 6,
+
   MAX_BOS_DELAY: 6,
 
   MIN_DISPLACEMENT_ATR: 0.55,
@@ -157,13 +169,18 @@ function cleanCandles(input: Candle[]): Candle[] {
     );
 }
 
-function ema(values: number[], period: number): number {
+function ema(
+  values: number[],
+  period: number
+): number {
   if (values.length < period) return NaN;
 
   const multiplier = 2 / (period + 1);
 
   let result =
-    values.slice(0, period).reduce((a, b) => a + b, 0) /
+    values
+      .slice(0, period)
+      .reduce((a, b) => a + b, 0) /
     period;
 
   for (let i = period; i < values.length; i++) {
@@ -188,7 +205,9 @@ function emaSeries(
   const multiplier = 2 / (period + 1);
 
   let current =
-    values.slice(0, period).reduce((a, b) => a + b, 0) /
+    values
+      .slice(0, period)
+      .reduce((a, b) => a + b, 0) /
     period;
 
   result[period - 1] = current;
@@ -216,19 +235,27 @@ function atr(
     const c = candles[i];
     const p = candles[i - 1];
 
-    tr.push(Math.max(
-      c.high - c.low,
-      Math.abs(c.high - p.close),
-      Math.abs(c.low - p.close)
-    ));
+    tr.push(
+      Math.max(
+        c.high - c.low,
+        Math.abs(c.high - p.close),
+        Math.abs(c.low - p.close)
+      )
+    );
   }
 
   let value =
-    tr.slice(0, period).reduce((a, b) => a + b, 0) /
+    tr
+      .slice(0, period)
+      .reduce((a, b) => a + b, 0) /
     period;
 
   for (let i = period; i < tr.length; i++) {
-    value = (value * (period - 1) + tr[i]) / period;
+    value =
+      (
+        value * (period - 1) +
+        tr[i]
+      ) / period;
   }
 
   return value;
@@ -257,12 +284,16 @@ function rsi(
     const change = values[i] - values[i - 1];
 
     avgGain =
-      (avgGain * (period - 1) + Math.max(change, 0)) /
-      period;
+      (
+        avgGain * (period - 1) +
+        Math.max(change, 0)
+      ) / period;
 
     avgLoss =
-      (avgLoss * (period - 1) + Math.max(-change, 0)) /
-      period;
+      (
+        avgLoss * (period - 1) +
+        Math.max(-change, 0)
+      ) / period;
   }
 
   if (avgLoss === 0) return 100;
@@ -276,7 +307,9 @@ function adx(
   candles: Candle[],
   period = CONFIG.ADX_PERIOD
 ): number {
-  if (candles.length < period * 2 + 1) return NaN;
+  if (candles.length < period * 2 + 1) {
+    return NaN;
+  }
 
   const tr: number[] = [];
   const plusDM: number[] = [];
@@ -289,27 +322,44 @@ function adx(
     const up = current.high - previous.high;
     const down = previous.low - current.low;
 
-    tr.push(Math.max(
-      current.high - current.low,
-      Math.abs(current.high - previous.close),
-      Math.abs(current.low - previous.close)
-    ));
+    tr.push(
+      Math.max(
+        current.high - current.low,
+        Math.abs(current.high - previous.close),
+        Math.abs(current.low - previous.close)
+      )
+    );
 
-    plusDM.push(up > down && up > 0 ? up : 0);
-    minusDM.push(down > up && down > 0 ? down : 0);
+    plusDM.push(
+      up > down && up > 0 ? up : 0
+    );
+
+    minusDM.push(
+      down > up && down > 0 ? down : 0
+    );
   }
 
-  let smoothTR = tr.slice(0, period).reduce((a, b) => a + b, 0);
-  let smoothPlus = plusDM.slice(0, period).reduce((a, b) => a + b, 0);
-  let smoothMinus = minusDM.slice(0, period).reduce((a, b) => a + b, 0);
+  let smoothTR =
+    tr.slice(0, period).reduce((a, b) => a + b, 0);
+
+  let smoothPlus =
+    plusDM.slice(0, period).reduce((a, b) => a + b, 0);
+
+  let smoothMinus =
+    minusDM.slice(0, period).reduce((a, b) => a + b, 0);
 
   const dx: number[] = [];
 
   for (let i = period - 1; i < tr.length; i++) {
     if (i >= period) {
-      smoothTR = smoothTR - smoothTR / period + tr[i];
-      smoothPlus = smoothPlus - smoothPlus / period + plusDM[i];
-      smoothMinus = smoothMinus - smoothMinus / period + minusDM[i];
+      smoothTR =
+        smoothTR - smoothTR / period + tr[i];
+
+      smoothPlus =
+        smoothPlus - smoothPlus / period + plusDM[i];
+
+      smoothMinus =
+        smoothMinus - smoothMinus / period + minusDM[i];
     }
 
     if (smoothTR <= 0) {
@@ -317,8 +367,12 @@ function adx(
       continue;
     }
 
-    const plusDI = smoothPlus / smoothTR * 100;
-    const minusDI = smoothMinus / smoothTR * 100;
+    const plusDI =
+      smoothPlus / smoothTR * 100;
+
+    const minusDI =
+      smoothMinus / smoothTR * 100;
+
     const total = plusDI + minusDI;
 
     dx.push(
@@ -331,11 +385,17 @@ function adx(
   if (dx.length < period) return NaN;
 
   let result =
-    dx.slice(0, period).reduce((a, b) => a + b, 0) /
+    dx
+      .slice(0, period)
+      .reduce((a, b) => a + b, 0) /
     period;
 
   for (let i = period; i < dx.length; i++) {
-    result = (result * (period - 1) + dx[i]) / period;
+    result =
+      (
+        result * (period - 1) +
+        dx[i]
+      ) / period;
   }
 
   return result;
@@ -374,13 +434,20 @@ function detectH1Direction(
 ): Direction | null {
   const closes = candles.map(c => c.close);
 
-  const fast = ema(closes, CONFIG.EMA_FAST);
+  const fast = ema(
+    closes,
+    CONFIG.EMA_FAST
+  );
+
   const trendSeries = emaSeries(
     closes,
     CONFIG.EMA_TREND
   );
 
-  const slow = ema(closes, CONFIG.EMA_SLOW);
+  const slow = ema(
+    closes,
+    CONFIG.EMA_SLOW
+  );
 
   const lastIndex = closes.length - 1;
 
@@ -423,6 +490,23 @@ function detectH1Direction(
   return null;
 }
 
+/**
+ * M15 structure logic:
+ *
+ * 1. Find an external liquidity sweep using the
+ *    preceding 12 closed candles.
+ *
+ * 2. Require the sweep candle to close back inside
+ *    the external liquidity level.
+ *
+ * 3. Find the nearest internal structure level using
+ *    the preceding 6 candles, excluding the sweep candle.
+ *
+ * 4. Require a later candle to CLOSE beyond that
+ *    internal structure level within 6 candles.
+ *
+ * No future candles are used to define either level.
+ */
 function detectSweepAndBOS(
   candles: Candle[],
   direction: Direction
@@ -441,37 +525,75 @@ function detectSweepAndBOS(
     sweepIndex >= start;
     sweepIndex--
   ) {
-    const swingStart = Math.max(
+    const externalStart = Math.max(
       0,
       sweepIndex - CONFIG.SWING_LOOKBACK
     );
 
-    const swingEnd = sweepIndex;
+    const externalEnd = sweepIndex;
 
-    if (swingEnd - swingStart < 5) continue;
+    if (
+      externalEnd - externalStart <
+      CONFIG.SWING_LOOKBACK
+    ) {
+      continue;
+    }
 
-    const swingHigh = highest(
+    const liquidityHigh = highest(
       candles,
-      swingStart,
-      swingEnd
+      externalStart,
+      externalEnd
     );
 
-    const swingLow = lowest(
+    const liquidityLow = lowest(
       candles,
-      swingStart,
-      swingEnd
+      externalStart,
+      externalEnd
+    );
+
+    const internalStart = Math.max(
+      externalStart,
+      sweepIndex -
+        CONFIG.INTERNAL_STRUCTURE_LOOKBACK
+    );
+
+    const internalEnd = sweepIndex;
+
+    if (internalEnd - internalStart < 3) {
+      continue;
+    }
+
+    const internalHigh = highest(
+      candles,
+      internalStart,
+      internalEnd
+    );
+
+    const internalLow = lowest(
+      candles,
+      internalStart,
+      internalEnd
     );
 
     const sweep = candles[sweepIndex];
 
     const validSweep =
       direction === "BUY"
-        ? sweep.low < swingLow &&
-          sweep.close > swingLow
-        : sweep.high > swingHigh &&
-          sweep.close < swingHigh;
+        ? sweep.low < liquidityLow &&
+          sweep.close > liquidityLow
+        : sweep.high > liquidityHigh &&
+          sweep.close < liquidityHigh;
 
     if (!validSweep) continue;
+
+    const internalLevel =
+      direction === "BUY"
+        ? internalHigh
+        : internalLow;
+
+    if (!validNumber(internalLevel)) {
+      continue;
+    }
 
     const bosEnd = Math.min(
       lastIndex,
@@ -487,18 +609,19 @@ function detectSweepAndBOS(
 
       const confirmed =
         direction === "BUY"
-          ? bos.close > swingHigh
-          : bos.close < swingLow;
+          ? bos.close > internalLevel
+          : bos.close < internalLevel;
 
       if (confirmed) {
         return {
           direction,
           sweepIndex,
           bosIndex,
-          swingLevel:
+          swingLevel: internalLevel,
+          liquidityLevel:
             direction === "BUY"
-              ? swingHigh
-              : swingLow
+              ? liquidityLow
+              : liquidityHigh
         };
       }
     }
@@ -508,8 +631,8 @@ function detectSweepAndBOS(
 }
 
 /**
- * Checks every closed M5 candle, including the latest one.
- * The displacement must occur after the M15 BOS.
+ * Checks closed M5 candles.
+ * Displacement must occur after the M15 BOS.
  */
 function findDisplacement(
   candles: Candle[],
@@ -524,7 +647,9 @@ function findDisplacement(
   ) {
     const c = candles[i];
 
-    if (c.timestamp <= afterTimestamp) continue;
+    if (c.timestamp <= afterTimestamp) {
+      continue;
+    }
 
     const range = c.high - c.low;
     const body = Math.abs(c.close - c.open);
@@ -558,8 +683,10 @@ function findDisplacement(
 }
 
 /**
- * Finds the newest valid FVG formed by or after
- * the displacement candle.
+ * Finds the newest valid FVG.
+ *
+ * The middle candle of the three-candle formation
+ * must be the displacement candle or a later candle.
  */
 function findFVG(
   candles: Candle[],
@@ -567,15 +694,16 @@ function findFVG(
   displacementIndex: number,
   currentATR: number
 ): FVGZone | null {
-  const start = displacementIndex + 1;
+  const start = Math.max(
+    2,
+    displacementIndex + 1
+  );
 
   const end = Math.min(
     candles.length - 1,
     displacementIndex + CONFIG.FVG_LOOKBACK
   );
 
-  // Search newest to oldest so the latest valid
-  // FVG is preferred.
   for (let i = end; i >= start; i--) {
     const first = candles[i - 2];
     const middle = candles[i - 1];
@@ -619,12 +747,16 @@ function findFVG(
     let high: number;
 
     if (direction === "BUY") {
-      if (third.low <= first.high) continue;
+      if (third.low <= first.high) {
+        continue;
+      }
 
       low = first.high;
       high = third.low;
     } else {
-      if (third.high >= first.low) continue;
+      if (third.high >= first.low) {
+        continue;
+      }
 
       low = third.high;
       high = first.low;
@@ -650,9 +782,8 @@ function findFVG(
 }
 
 /**
- * Rejects a zone if a later closed candle has
- * invalidated it. Requires the latest candle to
- * return into the zone.
+ * Rejects invalidated FVG zones.
+ * The latest closed candle must intersect the zone.
  */
 function validateRetracement(
   candles: Candle[],
@@ -661,7 +792,9 @@ function validateRetracement(
 ): boolean {
   const lastIndex = candles.length - 1;
 
-  if (lastIndex <= zone.index) return false;
+  if (lastIndex <= zone.index) {
+    return false;
+  }
 
   for (
     let i = zone.index + 1;
@@ -693,7 +826,8 @@ function validateRetracement(
 
   if (!intersects) return false;
 
-  const midpoint = (zone.low + zone.high) / 2;
+  const midpoint =
+    (zone.low + zone.high) / 2;
 
   return (
     Math.abs(last.close - midpoint) <=
@@ -701,13 +835,24 @@ function validateRetracement(
   );
 }
 
+/**
+ * Independent quality scoring.
+ *
+ * Maximum: 100 points.
+ * This score is a technical setup score,
+ * NOT a probability of winning.
+ */
 function calculateScore(
   direction: Direction,
   h1: Candle[],
+  m15: Candle[],
   m5: Candle[],
   sweep: SweepResult,
   displacementIndex: number,
-  zone: FVGZone
+  zone: FVGZone,
+  entry: number,
+  currentM5ATR: number,
+  regimeConfidence: number
 ): number {
   const h1Closes = h1.map(c => c.close);
 
@@ -721,48 +866,117 @@ function calculateScore(
     CONFIG.EMA_SLOW
   );
 
+  const h1ADX = adx(h1);
+
   const m5Closes = m5.map(c => c.close);
 
   const m5RSI = rsi(m5Closes);
   const m5ADX = adx(m5);
 
+  const m15ATR = atr(m15);
+
   let score = 0;
 
+  // 1. H1 directional EMA alignment: 15 points.
   if (
     direction === "BUY"
       ? h1Fast > h1Slow
       : h1Fast < h1Slow
   ) {
-    score += 20;
-  }
-
-  if (
-    sweep.sweepIndex < sweep.bosIndex
-  ) {
-    score += 20;
-  }
-
-  if (
-    sweep.bosIndex > sweep.sweepIndex
-  ) {
     score += 15;
   }
 
-  if (displacementIndex >= 0) {
-    score += 15;
+  // 2. H1 trend strength: 10 points.
+  if (validNumber(h1ADX)) {
+    if (h1ADX >= 25) {
+      score += 10;
+    } else if (h1ADX >= CONFIG.MIN_H1_ADX) {
+      score += 6;
+    }
   }
 
-  if (zone.high > zone.low) {
-    score += 15;
-  }
+  // 3. External liquidity sweep and reclaim: 15 points.
+  const sweepCandle = m15[sweep.sweepIndex];
 
-  if (
-    validNumber(m5ADX) &&
-    m5ADX >= 16
-  ) {
+  if (validNumber(m15ATR) && m15ATR > 0) {
+    const penetration =
+      direction === "BUY"
+        ? sweep.liquidityLevel - sweepCandle.low
+        : sweepCandle.high - sweep.liquidityLevel;
+
+    if (penetration >= m15ATR * 0.10) {
+      score += 15;
+    } else {
+      score += 10;
+    }
+  } else {
     score += 10;
   }
 
+  // 4. Internal BOS confirmation strength: 15 points.
+  const bosCandle = m15[sweep.bosIndex];
+
+  const bosDistance =
+    direction === "BUY"
+      ? bosCandle.close - sweep.swingLevel
+      : sweep.swingLevel - bosCandle.close;
+
+  if (
+    validNumber(m15ATR) &&
+    m15ATR > 0 &&
+    bosDistance >= m15ATR * 0.15
+  ) {
+    score += 15;
+  } else if (bosDistance > 0) {
+    score += 10;
+  }
+
+  // 5. M5 displacement quality: 15 points.
+  if (displacementIndex >= 0) {
+    const displacement =
+      m5[displacementIndex];
+
+    const body =
+      Math.abs(
+        displacement.close - displacement.open
+      );
+
+    const displacementStrength =
+      body / currentM5ATR;
+
+    if (displacementStrength >= 0.75) {
+      score += 15;
+    } else if (
+      displacementStrength >=
+      CONFIG.MIN_DISPLACEMENT_ATR
+    ) {
+      score += 12;
+    }
+  }
+
+  // 6. FVG size quality: 10 points.
+  const fvgSize = zone.high - zone.low;
+
+  if (
+    fvgSize >= currentM5ATR * 0.15
+  ) {
+    score += 10;
+  } else if (
+    fvgSize >= currentM5ATR * CONFIG.MIN_FVG_ATR
+  ) {
+    score += 7;
+  }
+
+  // 7. M5 directional strength: 5 points.
+  if (validNumber(m5ADX)) {
+    if (m5ADX >= 20) {
+      score += 5;
+    } else if (m5ADX >= 16) {
+      score += 3;
+    }
+  }
+
+  // 8. M5 RSI alignment: 5 points.
   if (
     validNumber(m5RSI) &&
     (
@@ -774,7 +988,35 @@ function calculateScore(
     score += 5;
   }
 
-  return score;
+  // 9. Entry proximity to FVG midpoint: 10 points.
+  const midpoint =
+    (zone.low + zone.high) / 2;
+
+  const entryDistance =
+    Math.abs(entry - midpoint);
+
+  if (
+    entryDistance <= currentM5ATR * 0.10
+  ) {
+    score += 10;
+  } else if (
+    entryDistance <= currentM5ATR * 0.25
+  ) {
+    score += 7;
+  } else if (
+    entryDistance <=
+    currentM5ATR * CONFIG.MAX_ENTRY_DISTANCE_ATR
+  ) {
+    score += 4;
+  }
+
+  // Regime confidence is an additional quality safeguard.
+  // It does not duplicate the H1 EMA alignment points.
+  if (regimeConfidence < CONFIG.MIN_REGIME_CONFIDENCE) {
+    return 0;
+  }
+
+  return Math.min(100, score);
 }
 
 function getNowSeconds(now?: number): number {
@@ -791,7 +1033,8 @@ function validateFreshness(
   now: number,
   label: string
 ): string | null {
-  const latest = candles[candles.length - 1];
+  const latest =
+    candles[candles.length - 1];
 
   const age = now - latest.timestamp;
 
@@ -817,6 +1060,7 @@ export function generateSignal(input: {
 }): EngineResult {
   const now = getNowSeconds(input.now);
 
+  // 1. Spread validation.
   if (
     !validNumber(input.spread) ||
     input.spread < 0
@@ -828,6 +1072,7 @@ export function generateSignal(input: {
     return wait("SPREAD ABOVE MAXIMUM LIMIT");
   }
 
+  // 2. Clean closed candle data.
   const h1 = cleanCandles(input.h1);
   const m15 = cleanCandles(input.m15);
   const m5 = cleanCandles(input.m5);
@@ -840,6 +1085,7 @@ export function generateSignal(input: {
     return wait("INSUFFICIENT CANDLE DATA");
   }
 
+  // 3. Data freshness.
   const h1Stale = validateFreshness(
     h1,
     CONFIG.MAX_H1_AGE,
@@ -867,6 +1113,7 @@ export function generateSignal(input: {
 
   if (m5Stale) return wait(m5Stale);
 
+  // 4. Market regime analysis.
   const h1Regime = detectMarketRegime(
     h1 as RegimeCandle[]
   );
@@ -900,6 +1147,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 5. H1 directional alignment.
   const direction = detectH1Direction(h1);
 
   if (!direction) {
@@ -908,6 +1156,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 6. M5 ATR.
   const currentM5ATR = atr(m5);
 
   if (
@@ -917,6 +1166,7 @@ export function generateSignal(input: {
     return wait("INVALID M5 ATR");
   }
 
+  // 7. M15 external liquidity sweep + internal BOS.
   const sweep = detectSweepAndBOS(
     m15,
     direction
@@ -924,13 +1174,14 @@ export function generateSignal(input: {
 
   if (!sweep) {
     return wait(
-      "M15 LIQUIDITY SWEEP + BOS NOT CONFIRMED"
+      "M15 LIQUIDITY SWEEP + INTERNAL BOS NOT CONFIRMED"
     );
   }
 
   const bosTimestamp =
     m15[sweep.bosIndex].timestamp;
 
+  // 8. M5 displacement after M15 BOS.
   const displacementIndex = findDisplacement(
     m5,
     direction,
@@ -944,6 +1195,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 9. M5 Fair Value Gap.
   const zone = findFVG(
     m5,
     direction,
@@ -957,6 +1209,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 10. FVG retracement and invalidation check.
   if (
     !validateRetracement(
       m5,
@@ -969,10 +1222,13 @@ export function generateSignal(input: {
     );
   }
 
-  const entry = (zone.low + zone.high) / 2;
+  const entry =
+    (zone.low + zone.high) / 2;
 
-  const latestM5 = m5[m5.length - 1];
+  const latestM5 =
+    m5[m5.length - 1];
 
+  // 11. Structural stop loss.
   const structureStart = Math.max(
     0,
     m5.length - CONFIG.SWING_LOOKBACK
@@ -1013,7 +1269,10 @@ export function generateSignal(input: {
     );
   }
 
-  const risk = Math.abs(entry - stopLoss);
+  // 12. Risk validation.
+  const risk = Math.abs(
+    entry - stopLoss
+  );
 
   if (
     !validNumber(risk) ||
@@ -1024,7 +1283,8 @@ export function generateSignal(input: {
     );
   }
 
-  const riskATR = risk / currentM5ATR;
+  const riskATR =
+    risk / currentM5ATR;
 
   if (
     riskATR < CONFIG.MIN_RISK_ATR ||
@@ -1035,6 +1295,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 13. Entry distance validation.
   const distance = Math.abs(
     latestM5.close - entry
   );
@@ -1048,6 +1309,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 14. Take profit calculations.
   const takeProfit1 =
     direction === "BUY"
       ? entry + risk * CONFIG.TP1_R
@@ -1058,13 +1320,18 @@ export function generateSignal(input: {
       ? entry + risk * CONFIG.TP2_R
       : entry - risk * CONFIG.TP2_R;
 
+  // 15. Independent setup quality score.
   const score = calculateScore(
     direction,
     h1,
+    m15,
     m5,
     sweep,
     displacementIndex,
-    zone
+    zone,
+    entry,
+    currentM5ATR,
+    h1Regime.confidence
   );
 
   if (score < CONFIG.MIN_SCORE) {
@@ -1073,6 +1340,7 @@ export function generateSignal(input: {
     );
   }
 
+  // 16. Final signal.
   const decimals = 2;
 
   const signal: Signal = {
@@ -1092,8 +1360,9 @@ export function generateSignal(input: {
     timeframe: "M5",
     strategy: [
       "H1 INSTITUTIONAL TREND",
-      "M15 LIQUIDITY SWEEP",
-      "M15 MARKET STRUCTURE SHIFT",
+      "M15 EXTERNAL LIQUIDITY SWEEP",
+      "M15 INTERNAL MARKET STRUCTURE SHIFT",
+      "M15 BOS CLOSE CONFIRMATION",
       "M5 DISPLACEMENT",
       "M5 FAIR VALUE GAP RETRACEMENT",
       "RISK MANAGEMENT",
