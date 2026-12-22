@@ -1,8 +1,9 @@
+
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.2
+ * QUANTUM GOLD - INTELLIGENCE 4.4
  *
- * H1: Institutional Trend + Early Trend Regime
+ * H1: Trend + market regime
  * M15: Liquidity Sweep + Confirmed BOS
  * M5: Displacement + FVG + Retest
  *
@@ -48,6 +49,12 @@ const CONFIG = {
 };
 
 type Timeframe = "1h" | "15m" | "5m";
+
+interface Quote {
+  bid: number;
+  ask: number;
+  spread: number;
+}
 
 interface AnalysisRecord {
   id: string;
@@ -277,7 +284,11 @@ async function fetchCandles(
   return candles;
 }
 
-async function fetchSpread(env: Env): Promise<number> {
+/**
+ * Fetches both executable-side prices.
+ * BUY signals use ASK; SELL signals use BID.
+ */
+async function fetchQuote(env: Env): Promise<Quote> {
   const url =
     `${getBaseUrl(env)}/${CONFIG.SYMBOL}?allowStale=false`;
 
@@ -312,7 +323,21 @@ async function fetchSpread(env: Env): Promise<number> {
     throw new Error("INVALID BID/ASK DATA");
   }
 
-  return Number((ask - bid).toFixed(3));
+  const spread = Number((ask - bid).toFixed(3));
+
+  if (
+    !Number.isFinite(spread) ||
+    spread < 0 ||
+    spread > CONFIG.MAX_SPREAD
+  ) {
+    throw new Error(`SPREAD TOO HIGH: ${spread}`);
+  }
+
+  return {
+    bid,
+    ask,
+    spread
+  };
 }
 
 async function saveAnalysis(
@@ -497,7 +522,6 @@ async function deliverPendingDiscord(
 
 /**
  * Retries previously failed Discord notifications.
- * This runs during every scheduled engine cycle.
  */
 async function retryPendingDiscord(
   env: Env
@@ -603,8 +627,6 @@ async function processEngineResult(
     createdAt: timestamp
   };
 
-  // Store the notification before attempting delivery.
-  // Failed deliveries remain in KV for future retries.
   await env.SIGNAL_KV.put(
     pendingKey,
     JSON.stringify(pendingRecord),
@@ -638,53 +660,36 @@ async function processEngineResult(
 
 async function runEngine(env: Env): Promise<unknown> {
   try {
-    // Retry previous Discord failures first.
     await retryPendingDiscord(env);
 
-    const [h1, m15, m5, spread] = await Promise.all([
+    const [h1, m15, m5, quote] = await Promise.all([
       fetchCandles(env, "1h"),
       fetchCandles(env, "15m"),
       fetchCandles(env, "5m"),
-      fetchSpread(env)
+      fetchQuote(env)
     ]);
-
-    if (spread > CONFIG.MAX_SPREAD) {
-      const record: AnalysisRecord = {
-        id: `${Date.now()}-${crypto.randomUUID()}`,
-        timestamp: new Date().toISOString(),
-        symbol: CONFIG.SYMBOL,
-        status: "WAIT",
-        timeframe: "M5",
-        reason: `SPREAD TOO HIGH: ${spread}`,
-        spread
-      };
-
-      await saveAnalysis(env, record);
-
-      await saveLatestResult(env, {
-        status: "WAIT",
-        reason: record.reason,
-        timestamp: record.timestamp,
-        spread,
-        signal: null
-      });
-
-      return record;
-    }
 
     const result = generateSignal({
       h1,
       m15,
       m5,
-      spread
+      spread: quote.spread,
+      bid: quote.bid,
+      ask: quote.ask
     });
 
-    await processEngineResult(env, result, spread);
+    await processEngineResult(
+      env,
+      result,
+      quote.spread
+    );
 
     return {
       status: result.status,
       reason: result.reason,
-      spread,
+      bid: quote.bid,
+      ask: quote.ask,
+      spread: quote.spread,
       signal: result.signal || null
     };
   } catch (error) {
@@ -731,7 +736,7 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 4.2",
+      strategy: "QUANTUM GOLD - INTELLIGENCE 4.4",
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
