@@ -1,27 +1,19 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - REGIME ENGINE 4.2
+ * QUANTUM GOLD - REGIME ENGINE 4.5
  *
- * H1 MARKET REGIME + FULL DIAGNOSTICS
+ * H1 MARKET REGIME + EARLY TREND DETECTION
  *
- * Detects:
- * - TREND (confirmed)
- * - TREND (early development)
- * - RANGE
- * - HIGH_VOLATILITY
- * - UNCLEAR
- *
- * XAUUSD
  * Analysis only. No automatic trading.
  *
- * Confidence is a technical quality score,
- * NOT a probability of winning.
- *
- * 4.2:
- * - Adds detailed H1 WAIT diagnostics.
- * - Keeps all existing 4.1 trading thresholds.
- * - Does not force BUY or SELL signals.
+ * 4.5:
+ * - Adds short and long efficiency comparison.
+ * - Improves early trend detection.
+ * - Keeps strict directional alignment.
+ * - Preserves strong trend thresholds.
+ * - Preserves volatility and range protection.
+ * - Confidence is NOT probability of winning.
  */
 
 export interface RegimeCandle {
@@ -69,15 +61,19 @@ const CONFIG = {
   EMA_SLOW: 50,
   EMA_SLOPE_LOOKBACK: 5,
 
-  // Confirmed trend
+  // Strong confirmed trend: unchanged
   STRONG_ADX_MIN: 20,
   STRONG_EFFICIENCY_MIN: 0.25,
   STRONG_SLOPE_MIN: 0.015,
 
-  // Earlier trend detection
+  // Early trend: dual efficiency confirmation
   EARLY_ADX_MIN: 17,
-  EARLY_EFFICIENCY_MIN: 0.18,
+  EARLY_LONG_EFFICIENCY_MIN: 0.08,
+  EARLY_SHORT_EFFICIENCY_MIN: 0.22,
   EARLY_SLOPE_MIN: 0.006,
+
+  SHORT_EFFICIENCY_PERIOD: 10,
+  LONG_EFFICIENCY_PERIOD: 20,
 
   // Range protection
   RANGE_ADX_MAX: 17,
@@ -446,12 +442,9 @@ function calculateConfidence(
   );
 }
 
-/**
- * H1 diagnostic report.
- * Displays measured indicator values when regime is blocked.
- */
 function diagnosticSummary(
   metrics: RegimeMetrics,
+  shortEfficiency: number,
   fastEMA: number,
   slowEMA: number,
   latestClose: number
@@ -498,9 +491,10 @@ function diagnosticSummary(
         : "NOT ALIGNED";
 
   return [
-    `ADX=${metrics.adx.toFixed(2)} (early>=17)`,
-    `EFF=${metrics.efficiency.toFixed(3)} (early>=0.180)`,
-    `SLOPE=${metrics.emaSlopePercent.toFixed(4)}% (early abs>=0.0060%)`,
+    `ADX=${metrics.adx.toFixed(2)}`,
+    `EFF20=${metrics.efficiency.toFixed(3)}`,
+    `EFF10=${shortEfficiency.toFixed(3)}`,
+    `SLOPE=${metrics.emaSlopePercent.toFixed(4)}%`,
     `EMA20/50=${emaState}`,
     `PRICE=${priceState}`,
     `DI=${diState} (+${metrics.plusDI.toFixed(2)}/-${metrics.minusDI.toFixed(2)})`,
@@ -510,12 +504,6 @@ function diagnosticSummary(
   ].join(" | ");
 }
 
-/**
- * Main market regime detector.
- *
- * The 4.1 entry filters remain unchanged.
- * This version adds diagnostics only.
- */
 export function detectMarketRegime(
   input: RegimeCandle[]
 ): RegimeResult {
@@ -544,9 +532,14 @@ export function detectMarketRegime(
     CONFIG.ADX_PERIOD
   );
 
-  const efficiency = calculateEfficiency(
+  const longEfficiency = calculateEfficiency(
     candles,
-    CONFIG.RANGE_LOOKBACK
+    CONFIG.LONG_EFFICIENCY_PERIOD
+  );
+
+  const shortEfficiency = calculateEfficiency(
+    candles,
+    CONFIG.SHORT_EFFICIENCY_PERIOD
   );
 
   const slopePercent = calculateSlopePercent(candles);
@@ -575,7 +568,7 @@ export function detectMarketRegime(
     adx: adxData.adx,
     atr: currentATR,
     atrPercent,
-    efficiency,
+    efficiency: longEfficiency,
     emaSlopePercent: slopePercent,
     rangePercent,
     plusDI: adxData.plusDI,
@@ -587,7 +580,8 @@ export function detectMarketRegime(
     adxData.adx,
     adxData.plusDI,
     adxData.minusDI,
-    efficiency,
+    longEfficiency,
+    shortEfficiency,
     slopePercent,
     rangePercent,
     fastEMA,
@@ -615,7 +609,15 @@ export function detectMarketRegime(
     );
   }
 
-  // 1. Protect capital during extreme volatility.
+  const diagnostics = diagnosticSummary(
+    metrics,
+    shortEfficiency,
+    fastEMA,
+    slowEMA,
+    latest.close
+  );
+
+  // 1. Capital protection during extreme volatility.
   if (
     atrPercent >= CONFIG.HIGH_VOLATILITY_ATR_PERCENT
   ) {
@@ -623,12 +625,12 @@ export function detectMarketRegime(
       "HIGH_VOLATILITY",
       0,
       false,
-      `HIGH VOLATILITY - CAPITAL PROTECTION MODE | ${diagnosticSummary(metrics, fastEMA, slowEMA, latest.close)}`,
+      `HIGH VOLATILITY - CAPITAL PROTECTION MODE | ${diagnostics}`,
       metrics
     );
   }
 
-  // 2. Directional alignment.
+  // 2. Strict directional alignment.
   const bullishAlignment =
     fastEMA > slowEMA &&
     latest.close > fastEMA &&
@@ -644,10 +646,10 @@ export function detectMarketRegime(
   const directionalAlignment =
     bullishAlignment || bearishAlignment;
 
-  // 3. Strong confirmed trend.
+  // 3. Strong confirmed trend: original thresholds.
   const strongTrend =
     adxData.adx >= CONFIG.STRONG_ADX_MIN &&
-    efficiency >= CONFIG.STRONG_EFFICIENCY_MIN &&
+    longEfficiency >= CONFIG.STRONG_EFFICIENCY_MIN &&
     Math.abs(slopePercent) >=
       CONFIG.STRONG_SLOPE_MIN &&
     directionalAlignment;
@@ -655,7 +657,7 @@ export function detectMarketRegime(
   if (strongTrend) {
     const confidence = calculateConfidence(
       adxData.adx,
-      efficiency,
+      longEfficiency,
       slopePercent,
       true,
       true
@@ -672,10 +674,14 @@ export function detectMarketRegime(
     );
   }
 
-  // 4. Earlier trend development.
+  // 4. Early trend:
+  // Long efficiency may be lower, but recent movement
+  // must show directional strength and all indicators
+  // must agree on the same direction.
   const earlyTrend =
     adxData.adx >= CONFIG.EARLY_ADX_MIN &&
-    efficiency >= CONFIG.EARLY_EFFICIENCY_MIN &&
+    longEfficiency >= CONFIG.EARLY_LONG_EFFICIENCY_MIN &&
+    shortEfficiency >= CONFIG.EARLY_SHORT_EFFICIENCY_MIN &&
     Math.abs(slopePercent) >=
       CONFIG.EARLY_SLOPE_MIN &&
     directionalAlignment;
@@ -683,7 +689,7 @@ export function detectMarketRegime(
   if (earlyTrend) {
     const confidence = calculateConfidence(
       adxData.adx,
-      efficiency,
+      Math.max(longEfficiency, shortEfficiency),
       slopePercent,
       true,
       false
@@ -694,8 +700,8 @@ export function detectMarketRegime(
       confidence,
       true,
       bullishAlignment
-        ? "EARLY BULLISH TREND - DIRECTIONAL ALIGNMENT DEVELOPING"
-        : "EARLY BEARISH TREND - DIRECTIONAL ALIGNMENT DEVELOPING",
+        ? "EARLY BULLISH TREND - SHORT AND LONG STRUCTURE CONFIRMED"
+        : "EARLY BEARISH TREND - SHORT AND LONG STRUCTURE CONFIRMED",
       metrics
     );
   }
@@ -703,7 +709,7 @@ export function detectMarketRegime(
   // 5. Sideways market protection.
   if (
     adxData.adx <= CONFIG.RANGE_ADX_MAX &&
-    efficiency <= CONFIG.MAX_RANGE_EFFICIENCY &&
+    longEfficiency <= CONFIG.MAX_RANGE_EFFICIENCY &&
     Math.abs(slopePercent) <=
       CONFIG.MAX_RANGE_SLOPE_PERCENT
   ) {
@@ -711,20 +717,20 @@ export function detectMarketRegime(
       "RANGE",
       Math.max(
         0,
-        100 - adxData.adx * 2 - efficiency * 50
+        100 - adxData.adx * 2 - longEfficiency * 50
       ),
       false,
-      `RANGE MARKET - TREND STRATEGY DISABLED | ${diagnosticSummary(metrics, fastEMA, slowEMA, latest.close)}`,
+      `RANGE MARKET - TREND STRATEGY DISABLED | ${diagnostics}`,
       metrics
     );
   }
 
-  // 6. No reliable direction.
+  // 6. No reliable direction: do not force a trade.
   return result(
     "UNCLEAR",
     0,
     false,
-    `MARKET STRUCTURE UNCLEAR - WAIT FOR CONFIRMATION | ${diagnosticSummary(metrics, fastEMA, slowEMA, latest.close)}`,
+    `MARKET STRUCTURE UNCLEAR - WAIT FOR CONFIRMATION | ${diagnostics}`,
     metrics
   );
 }
