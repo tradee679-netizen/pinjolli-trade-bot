@@ -1,8 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * INTELLIGENCE 2.2
- * QUANTUM GOLD ENGINE
+ * QUANTUM GOLD - INTELLIGENCE 3.0
  *
  * H1: Institutional Trend
  * M15: Liquidity Sweep + Market Structure Shift
@@ -412,11 +411,6 @@ function signalFingerprint(signal: Signal): string {
   ].join(":");
 }
 
-/**
- * New versioned daily counter.
- * Counts unique signal configurations only.
- * Old daily counters are not reused.
- */
 async function getDailyFingerprints(
   env: Env
 ): Promise<string[]> {
@@ -506,7 +500,6 @@ async function processEngineResult(
   const fingerprint = signalFingerprint(signal);
   const dedupeKey = `elite:dedupe:${fingerprint}`;
 
-  // Block an identical signal configuration.
   const alreadySent =
     await env.SIGNAL_KV.get(dedupeKey);
 
@@ -532,8 +525,6 @@ async function processEngineResult(
     return;
   }
 
-  // Allow up to five unique signal configurations per UTC day.
-  // There is no fixed waiting interval between signals.
   if (!(await canSendDailySignal(env, fingerprint))) {
     await saveAnalysis(env, {
       id,
@@ -556,7 +547,6 @@ async function processEngineResult(
     return;
   }
 
-  // Register the accepted configuration.
   await env.SIGNAL_KV.put(
     dedupeKey,
     "sent",
@@ -698,7 +688,7 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 2.2",
+      strategy: "QUANTUM GOLD - INTELLIGENCE 3.0",
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: CONFIG.DAILY_SIGNAL_LIMIT,
       dailyLimitType: "UNIQUE SIGNALS ONLY",
