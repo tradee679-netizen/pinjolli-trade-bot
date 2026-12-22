@@ -1,9 +1,8 @@
-
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.0
+ * QUANTUM GOLD - INTELLIGENCE 4.1
  *
- * H1  : Institutional trend + market regime
+ * H1  : Institutional trend + early trend regime
  * M15 : Liquidity sweep + confirmed BOS
  * M5  : Displacement + FVG formation + later retest
  *
@@ -75,11 +74,10 @@ const CONFIG = {
 
   EMA_FAST: 20,
   EMA_MIDDLE: 50,
-  EMA_SLOW: 100,
 
   ATR_PERIOD: 14,
 
-  MIN_H1_ADX: 18,
+  MIN_H1_ADX: 17,
   MIN_REGIME_CONFIDENCE: 50,
 
   MAX_SPREAD: 0.75,
@@ -89,9 +87,7 @@ const CONFIG = {
   MAX_M5_AGE: 600,
   MAX_FUTURE_SECONDS: 60,
 
-  H1_SECONDS: 3600,
   M15_SECONDS: 900,
-  M5_SECONDS: 300,
 
   SWEEP_LOOKBACK: 16,
   STRUCTURE_LOOKBACK: 8,
@@ -250,8 +246,12 @@ function checkFreshness(
 }
 
 /**
- * H1 direction requires EMA alignment, price confirmation,
- * and a positive/negative fast EMA slope.
+ * H1 direction 4.1:
+ * EMA20/EMA50 alignment, price confirmation
+ * and fast EMA slope.
+ *
+ * EMA100 is no longer a mandatory entry filter.
+ * Market regime validation remains active separately.
  */
 function getH1Direction(
   candles: Candle[]
@@ -260,7 +260,6 @@ function getH1Direction(
 
   const fast = ema(closes, CONFIG.EMA_FAST);
   const middle = ema(closes, CONFIG.EMA_MIDDLE);
-  const slow = ema(closes, CONFIG.EMA_SLOW);
 
   const previousFast = ema(
     closes.slice(0, -5),
@@ -272,7 +271,6 @@ function getH1Direction(
   if (
     !valid(fast) ||
     !valid(middle) ||
-    !valid(slow) ||
     !valid(previousFast)
   ) {
     return null;
@@ -282,7 +280,6 @@ function getH1Direction(
 
   if (
     fast > middle &&
-    middle > slow &&
     last.close > fast &&
     slope > 0
   ) {
@@ -291,7 +288,6 @@ function getH1Direction(
 
   if (
     fast < middle &&
-    middle < slow &&
     last.close < fast &&
     slope < 0
   ) {
@@ -427,14 +423,12 @@ function findFVG(
   const latest = candles.length - 1;
   const first = Math.max(2, latest - CONFIG.FVG_LOOKBACK);
 
-  // The retest must happen after the FVG formation candle.
   for (let i = latest - 1; i >= first; i--) {
     const firstCandle = candles[i - 2];
     const displacement = candles[i - 1];
     const formation = candles[i];
     const retest = candles[latest];
 
-    // Displacement must start after the M15 BOS candle closes.
     if (
       displacement.timestamp <
       bosCloseTimestamp
@@ -488,7 +482,6 @@ function findFVG(
       continue;
     }
 
-    // Reject FVGs invalidated before the retest candle.
     let invalidated = false;
 
     for (let j = i + 1; j < latest; j++) {
@@ -511,7 +504,6 @@ function findFVG(
 
     if (invalidated) continue;
 
-    // The latest closed M5 candle must genuinely revisit the zone.
     const intersects =
       retest.low <= high &&
       retest.high >= low;
@@ -520,7 +512,6 @@ function findFVG(
 
     const midpoint = (low + high) / 2;
 
-    // Require directional rejection from the FVG.
     const rejection =
       direction === "BUY"
         ? isBullish(retest) && retest.close >= midpoint
@@ -558,9 +549,9 @@ function calculateScore(
   zone: FVGSetup,
   currentATR: number
 ): number {
-  let score = 20; // H1 direction alignment
-  score += 15;    // M15 liquidity sweep
-  score += 15;    // Confirmed M15 BOS
+  let score = 20;
+  score += 15;
+  score += 15;
 
   const displacement =
     m5[zone.displacementIndex];
@@ -825,9 +816,10 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 4.0",
-      "H1 INSTITUTIONAL TREND ALIGNMENT",
-      "H1 MARKET REGIME FILTER",
+      "QUANTUM GOLD INTELLIGENCE 4.1",
+      "H1 EMA20 EMA50 DIRECTIONAL ALIGNMENT",
+      "H1 EARLY TREND REGIME FILTER",
+      "H1 ADX STRENGTH VALIDATION",
       "M15 EXTERNAL LIQUIDITY SWEEP",
       "M15 CONFIRMED BREAK OF STRUCTURE",
       "M15 BOS CLOSE TIME VALIDATION",
@@ -845,7 +837,7 @@ export function generateSignal(input: {
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 4.0 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 4.1 SETUP CONFIRMED",
     signal
   };
 }
