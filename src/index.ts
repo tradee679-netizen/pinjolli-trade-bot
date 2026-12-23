@@ -573,6 +573,34 @@ async function reserveSignalFingerprint(
   return reservation.reserved;
 }
 
+async function releaseSignalFingerprint(
+  env: Env,
+  fingerprint: string
+): Promise<void> {
+  const dedupeId = env.SIGNAL_DEDUPE.idFromName(
+    "elitepips-global-signal-dedupe"
+  );
+
+  const dedupeStub = env.SIGNAL_DEDUPE.get(dedupeId);
+
+  const response = await dedupeStub.fetch(
+    "https://dedupe.internal/release",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ fingerprint })
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `DURABLE OBJECT RELEASE ERROR: ${response.status}`
+    );
+  }
+}
+
 async function processEngineResult(
   env: Env,
   result: EngineResult,
@@ -674,45 +702,71 @@ async function processEngineResult(
     return;
   }
 
-  await env.SIGNAL_KV.put(
-    dedupeKey,
-    "reserved",
-    { expirationTtl: CONFIG.DEDUPE_TTL }
-  );
-
   const pendingRecord: PendingDiscordRecord = {
     fingerprint,
     signal,
     createdAt: timestamp
   };
 
-  await env.SIGNAL_KV.put(
-    pendingKey,
-    JSON.stringify(pendingRecord),
-    { expirationTtl: CONFIG.PENDING_DISCORD_TTL }
-  );
+  try {
+    await env.SIGNAL_KV.put(
+      pendingKey,
+      JSON.stringify(pendingRecord),
+      { expirationTtl: CONFIG.PENDING_DISCORD_TTL }
+    );
 
-  await saveSignal(env, signal);
+    await saveSignal(env, signal);
 
-  await saveAnalysis(env, {
-    id,
-    timestamp,
-    symbol: CONFIG.SYMBOL,
-    status: "SIGNAL",
-    timeframe: "M5",
-    reason: result.reason,
-    spread,
-    signal
-  });
+    await saveAnalysis(env, {
+      id,
+      timestamp,
+      symbol: CONFIG.SYMBOL,
+      status: "SIGNAL",
+      timeframe: "M5",
+      reason: result.reason,
+      spread,
+      signal
+    });
 
-  await saveLatestResult(env, {
-    status: "SIGNAL",
-    reason: result.reason,
-    timestamp,
-    spread,
-    signal
-  });
+    await saveLatestResult(env, {
+      status: "SIGNAL",
+      reason: result.reason,
+      timestamp,
+      spread,
+      signal
+    });
+  } catch (error) {
+    console.error(
+      "Signal persistence failed; releasing reservation:",
+      error
+    );
 
+    try {
+      await env.SIGNAL_KV.delete(pendingKey);
+    } catch (cleanupError) {
+      console.error(
+        "Pending record cleanup failed:",
+        cleanupError
+      );
+    }
+
+    try {
+      await releaseSignalFingerprint(
+        env,
+        fingerprint
+      );
+    } catch (releaseError) {
+      console.error(
+        "Signal reservation release failed:",
+        releaseError
+      );
+    }
+
+    throw error;
+  }
+
+  // If Discord is temporarily unavailable, the pending record
+  // and reservation remain active for the retry queue.
   await deliverPendingDiscord(env, pendingKey);
 }
 
