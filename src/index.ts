@@ -1,4 +1,3 @@
-
 /**
  * ELITEPIPS BOT PREMIUM
  * QUANTUM GOLD - INTELLIGENCE 5.0
@@ -393,6 +392,23 @@ async function getAnalysisHistory(
   return records;
 }
 
+function signalFingerprint(signal: Signal): string {
+  return [
+    signal.symbol,
+    signal.direction,
+    signal.timeframe,
+    signal.entry.toFixed(2),
+    signal.stopLoss.toFixed(2),
+    signal.takeProfit1.toFixed(2),
+    signal.takeProfit2.toFixed(2)
+  ].join(":");
+}
+
+/**
+ * Saves the newest version of each unique signal.
+ * Old repeated fingerprints are removed from history.
+ * This does not change signal generation or trade deduplication.
+ */
 async function saveSignal(
   env: Env,
   signal: Signal
@@ -405,16 +421,37 @@ async function saveSignal(
       "json"
     ) || [];
 
-  const updated = [
-    signal,
-    ...existing.filter(
-      item =>
-        !(
-          item.direction === signal.direction &&
-          item.createdAt === signal.createdAt
-        )
-    )
-  ].slice(0, CONFIG.HISTORY_LIMIT);
+  const seen = new Set<string>();
+  const updated: Signal[] = [];
+
+  // Keep the newest signal first.
+  const candidates = [signal, ...existing];
+
+  for (const item of candidates) {
+    if (
+      !item ||
+      !item.symbol ||
+      !item.direction ||
+      !item.timeframe ||
+      !Number.isFinite(item.entry) ||
+      !Number.isFinite(item.stopLoss) ||
+      !Number.isFinite(item.takeProfit1) ||
+      !Number.isFinite(item.takeProfit2)
+    ) {
+      continue;
+    }
+
+    const fingerprint = signalFingerprint(item);
+
+    if (seen.has(fingerprint)) continue;
+
+    seen.add(fingerprint);
+    updated.push(item);
+
+    if (updated.length >= CONFIG.HISTORY_LIMIT) {
+      break;
+    }
+  }
 
   await env.SIGNAL_KV.put(
     historyKey,
@@ -425,18 +462,6 @@ async function saveSignal(
     "elite:latest",
     JSON.stringify(signal)
   );
-}
-
-function signalFingerprint(signal: Signal): string {
-  return [
-    signal.symbol,
-    signal.direction,
-    signal.timeframe,
-    signal.entry.toFixed(2),
-    signal.stopLoss.toFixed(2),
-    signal.takeProfit1.toFixed(2),
-    signal.takeProfit2.toFixed(2)
-  ].join(":");
 }
 
 function pendingDiscordKey(fingerprint: string): string {
