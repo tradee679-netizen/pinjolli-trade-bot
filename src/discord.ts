@@ -1,11 +1,10 @@
 
 /**
  * ELITEPIPS PRO
- * DISCORD NOTIFICATION SYSTEM 5.0
- * Cloudflare Workers
+ * DISCORD NOTIFICATION SYSTEM 5.1
  *
- * Validates signal prices before publication.
- * Manual MT5 only.
+ * XAUUSD
+ * MANUAL MT5 ONLY
  * No automatic trading.
  */
 
@@ -54,7 +53,7 @@ function validateSignal(signal: Signal): string | null {
     return "INVALID SIGNAL DIRECTION";
   }
 
-  const prices = [
+  const values = [
     signal.entry,
     signal.stopLoss,
     signal.takeProfit1,
@@ -64,7 +63,7 @@ function validateSignal(signal: Signal): string | null {
     signal.createdAt
   ];
 
-  if (!prices.every(Number.isFinite)) {
+  if (!values.every(Number.isFinite)) {
     return "NON-FINITE SIGNAL VALUES";
   }
 
@@ -77,17 +76,11 @@ function validateSignal(signal: Signal): string | null {
     return "SIGNAL PRICE MUST BE POSITIVE";
   }
 
-  if (
-    signal.score < 0 ||
-    signal.score > 100
-  ) {
+  if (signal.score < 0 || signal.score > 100) {
     return "SIGNAL SCORE OUT OF RANGE";
   }
 
-  if (
-    signal.riskReward <= 0 ||
-    signal.riskReward > 10
-  ) {
+  if (signal.riskReward <= 0 || signal.riskReward > 10) {
     return "INVALID RISK REWARD";
   }
 
@@ -104,7 +97,9 @@ function validateSignal(signal: Signal): string | null {
     !Array.isArray(signal.strategy) ||
     signal.strategy.length === 0 ||
     !signal.strategy.every(
-      item => typeof item === "string" && item.trim().length > 0
+      item =>
+        typeof item === "string" &&
+        item.trim().length > 0
     )
   ) {
     return "INVALID STRATEGY INFORMATION";
@@ -138,6 +133,10 @@ function validateSignal(signal: Signal): string | null {
     signal.takeProfit2 - signal.entry
   );
 
+  if (actualRisk <= 0) {
+    return "INVALID STOP LOSS DISTANCE";
+  }
+
   const actualRR = actualReward / actualRisk;
 
   if (
@@ -152,7 +151,6 @@ function validateSignal(signal: Signal): string | null {
 
 function formatSignal(signal: Signal) {
   const isBuy = signal.direction === "BUY";
-
   const color = isBuy ? 0x16a34a : 0xdc2626;
 
   const strategyText = signal.strategy
@@ -160,80 +158,80 @@ function formatSignal(signal: Signal) {
     .join("\n")
     .slice(0, 1000);
 
-  const embed = {
-    title: "🥇 ELITEPIPS — GOLD SIGNAL 5.0",
-
-    description: [
-      `📊 **INSTRUMENT:** ${signal.symbol}`,
-      `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`,
-      "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.0"
-    ].join("\n"),
-
-    color,
-
-    fields: [
-      {
-        name: "🎯 ENTRY PRICE",
-        value: `\`${signal.entry.toFixed(2)}\``,
-        inline: true
-      },
-      {
-        name: "🛑 STOP LOSS",
-        value: `\`${signal.stopLoss.toFixed(2)}\``,
-        inline: true
-      },
-      {
-        name: "⚖️ RISK / REWARD",
-        value: `\`1:${signal.riskReward.toFixed(2)}\``,
-        inline: true
-      },
-      {
-        name: "✅ TAKE PROFIT 1",
-        value: `\`${signal.takeProfit1.toFixed(2)}\``,
-        inline: true
-      },
-      {
-        name: "✅ TAKE PROFIT 2",
-        value: `\`${signal.takeProfit2.toFixed(2)}\``,
-        inline: true
-      },
-      {
-        name: "⏱️ TIMEFRAME",
-        value: `\`${signal.timeframe}\``,
-        inline: true
-      },
-      {
-        name: "🧠 ANALYSIS",
-        value: strategyText,
-        inline: false
-      },
-      {
-        name: "📈 SIGNAL QUALITY SCORE",
-        value: `\`${signal.score}/100\``,
-        inline: true
-      },
-      {
-        name: "📌 EXECUTION",
-        value: "`MANUAL MT5 ONLY`",
-        inline: true
-      }
-    ],
-
-    footer: {
-      text: "ELITEPIPS PRO • QUANTUM GOLD 5.0 • NO AUTO TRADING"
-    },
-
-    timestamp: new Date(
-      signal.createdAt * 1000
-    ).toISOString()
-  };
-
   return {
     username: "ELITEPIPS PRO",
-    embeds: [embed],
     allowed_mentions: {
       parse: []
-    }
+    },
+    embeds: [
+      {
+        title: "🥇 ELITEPIPS — GOLD SIGNAL 5.1",
+
+        description: [
+          `📊 **INSTRUMENT:** ${signal.symbol}`,
+          `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`,
+          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.1"
+        ].join("\n"),
+
+        color,
+
+        fields: [
+          {
+            name: "🎯 ENTRY PRICE",
+            value: `\`${signal.entry.toFixed(2)}\``,
+            inline: true
+          },
+          {
+            name: "🛑 STOP LOSS",
+            value: `\`${signal.stopLoss.toFixed(2)}\``,
+            inline: true
+          },
+          {
+            name: "⚖️ RISK / REWARD",
+            value: `\`1:${signal.riskReward.toFixed(2)}\``,
+            inline: true
+          },
+          {
+            name: "✅ TAKE PROFIT 1",
+            value: `\`${signal.takeProfit1.toFixed(2)}\``,
+            inline: true
+          },
+          {
+            name: "✅ TAKE PROFIT 2",
+            value: `\`${signal.takeProfit2.toFixed(2)}\``,
+            inline: true
+          },
+          {
+            name: "⏱️ TIMEFRAME",
+            value: `\`${signal.timeframe}\``,
+            inline: true
+          },
+          {
+            name: "🧠 ANALYSIS",
+            value: strategyText,
+            inline: false
+          },
+          {
+            name: "📈 SIGNAL QUALITY SCORE",
+            value: `\`${signal.score}/100\``,
+            inline: true
+          },
+          {
+            name: "📌 EXECUTION",
+            value: "`MANUAL MT5 ONLY`",
+            inline: true
+          }
+        ],
+
+        footer: {
+          text: "ELITEPIPS PRO • QUANTUM GOLD 5.1 • NO AUTO TRADING"
+        },
+
+        timestamp: new Date(
+          signal.createdAt * 1000
+        ).toISOString()
+      }
+    ]
   };
 }
 
@@ -289,7 +287,7 @@ export async function sendDiscordSignal(
 
     return {
       success: true,
-      message: "ELITEPIPS 5.0 SIGNAL SENT SUCCESSFULLY"
+      message: "ELITEPIPS 5.1 SIGNAL SENT SUCCESSFULLY"
     };
   } catch (error) {
     return {
