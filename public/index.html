@@ -3,419 +3,476 @@
 <html lang="sq">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#050805">
-<title>ELITEPIPS BOT PREMIUM</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#030a06">
+<title>ELITEPIPS | Institutional Terminal</title>
 
 <style>
-:root {
-  --green: #00ff66;
-  --dark: #050805;
-  --panel: #101810;
-  --red: #e00000;
-  --white: #f5fff7;
+:root{
+  --bg:#030a06;
+  --panel:#08170d;
+  --panel2:#0c2113;
+  --green:#00ff78;
+  --green2:#00b95a;
+  --white:#effff3;
+  --muted:#829b89;
+  --line:rgba(0,255,120,.2);
+  --red:#ff5360;
+  --amber:#ffc45c;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  min-height:100vh;
+  background:radial-gradient(ellipse at 50% 0%,#10321a 0%,#030a06 58%);
+  color:var(--white);
+  font-family:Arial,Helvetica,sans-serif;
+}
+button{font:inherit;cursor:pointer}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+
+/* ENTRY SCREEN */
+#intro{
+  position:fixed;inset:0;z-index:1000;
+  display:grid;place-items:center;overflow:hidden;
+  background:radial-gradient(ellipse at center,#10351c,#06140a 55%,#020704);
+  transition:opacity .65s ease,visibility .65s ease;
+}
+#intro.hide{opacity:0;visibility:hidden;pointer-events:none}
+.wallpaper{
+  position:absolute;inset:-30%;
+  display:flex;flex-wrap:wrap;align-content:center;
+  justify-content:center;gap:17px 25px;
+  transform:rotate(-18deg) scale(1.2);
+  opacity:.1;pointer-events:none;
+  animation:wallpaper 40s linear infinite;
+}
+.wallpaper span{
+  color:var(--green);font-weight:1000;
+  font-size:clamp(17px,3vw,30px);
+  letter-spacing:4px;white-space:nowrap;
+  text-shadow:0 0 15px var(--green);
+}
+@keyframes wallpaper{
+  from{transform:rotate(-18deg) translateY(0) scale(1.2)}
+  to{transform:rotate(-18deg) translateY(-220px) scale(1.2)}
+}
+.intro-content{position:relative;z-index:2;text-align:center;padding:25px}
+.intro-line{
+  width:75px;height:3px;margin:0 auto 25px;
+  background:var(--green);box-shadow:0 0 20px var(--green);
+  animation:pulse 2s infinite;
+}
+@keyframes pulse{50%{width:125px;opacity:.5}}
+.intro-title{
+  color:var(--green);font-size:clamp(40px,9vw,80px);
+  font-weight:1000;letter-spacing:5px;
+  text-shadow:0 0 15px var(--green),0 0 45px #00ff7866;
+  animation:glow 2.5s ease-in-out infinite alternate;
+}
+@keyframes glow{to{text-shadow:0 0 25px var(--green),0 0 65px #00ff7899}}
+.intro-subtitle{margin-top:17px;color:#b8d9c0;font-size:10px;letter-spacing:4px}
+.enter-button{
+  margin-top:42px;padding:18px 35px;
+  border:1px solid var(--green);border-radius:5px;
+  background:linear-gradient(135deg,#00ff78,#00b957);
+  color:#001a09;font-size:13px;font-weight:1000;letter-spacing:2px;
+  box-shadow:0 0 25px #00ff7844;transition:.25s;
+}
+.enter-button:hover{transform:translateY(-3px);box-shadow:0 0 40px #00ff7880}
+.intro-footer{margin-top:35px;color:#72917a;font-size:9px;letter-spacing:3px}
+
+/* MAIN TERMINAL */
+#app{display:none;min-height:100vh}
+#app.visible{display:block;animation:appear .5s ease}
+@keyframes appear{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.topbar{
+  position:sticky;top:0;z-index:50;
+  min-height:72px;padding:12px 5%;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:#030906ed;backdrop-filter:blur(15px);
+  border-bottom:1px solid var(--line);
+}
+.brand{
+  color:var(--green);font-size:19px;font-weight:1000;
+  letter-spacing:2px;text-shadow:0 0 15px #00ff7855;
+  animation:brandGlow 3s infinite alternate;
+}
+@keyframes brandGlow{to{text-shadow:0 0 25px var(--green)}}
+.brand small{
+  display:block;margin-top:4px;color:var(--muted);
+  font-size:8px;font-weight:500;letter-spacing:3px;
+}
+.top-actions{display:flex;gap:8px}
+.top-button{
+  padding:10px 13px;border:1px solid var(--line);
+  border-radius:5px;background:var(--panel);color:var(--green);
+  font-size:10px;font-weight:900;letter-spacing:1px;
+}
+.top-button:hover{border-color:var(--green);background:#102719}
+.top-button:disabled{opacity:.5;cursor:wait}
+.container{width:min(1120px,92%);margin:auto;padding:28px 0 45px}
+.page{display:none}
+.page.active{display:block;animation:pageIn .35s ease}
+@keyframes pageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* HEADER */
+.hero{
+  position:relative;overflow:hidden;padding:34px 26px;
+  margin-bottom:24px;border:1px solid var(--line);
+  border-radius:10px;background:linear-gradient(120deg,#0d2917,#06140b 75%);
+}
+.hero:after{
+  content:"ELITEPIPS";position:absolute;right:-15px;bottom:-30px;
+  color:#00ff7808;font-size:clamp(55px,12vw,135px);
+  font-weight:1000;pointer-events:none;
+}
+.eyebrow{color:var(--green);font-size:10px;font-weight:900;letter-spacing:3px}
+.hero h1{margin-top:14px;font-size:clamp(24px,5vw,40px);letter-spacing:1px}
+.hero h1 span{color:var(--green)}
+.hero p{margin-top:12px;color:var(--muted);font-size:12px;line-height:1.8}
+.section-title{
+  margin:25px 0 14px;color:var(--green);
+  font-size:12px;font-weight:900;letter-spacing:2px;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+/* CONNECTIONS */
+.status-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.status-card,.panel,.metric{
+  background:linear-gradient(145deg,var(--panel2),var(--panel));
+  border:1px solid var(--line);border-radius:8px;
 }
-
-body {
-  background: var(--dark);
-  color: var(--white);
-  font-family: Arial, sans-serif;
-  min-height: 100vh;
+.status-card{padding:17px;min-width:0;transition:.25s}
+.status-card:hover,.metric:hover{
+  border-color:#00ff7880;transform:translateY(-2px);
+  box-shadow:0 8px 25px #00ff780d;
 }
-
-header {
-  padding: 18px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid #174d2b;
+.status-card small,.metric small{
+  display:block;margin-bottom:10px;color:var(--muted);
+  font-size:9px;letter-spacing:1.4px;
 }
+.status-card strong{color:var(--green);font-size:12px;overflow-wrap:anywhere}
+.online{color:var(--green)!important}
+.offline{color:var(--red)!important}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.metric{padding:18px 14px;min-width:0;transition:.25s}
+.metric strong{color:var(--green);font-size:15px;overflow-wrap:anywhere}
 
-.logo {
-  color: var(--green);
-  font-size: 19px;
-  font-weight: 900;
-  letter-spacing: 1px;
+/* MARKET INFORMATION */
+.panel{padding:21px;margin-top:16px}
+.panel-heading{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:10px;margin-bottom:20px;color:var(--green);
+  font-size:12px;font-weight:900;letter-spacing:1.5px;
 }
-
-.flag {
-  background: #d90000;
-  width: 48px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  border: 1px solid #ff3333;
-  border-radius: 4px;
-  font-size: 23px;
+.signal-direction{
+  margin-bottom:18px;color:var(--amber);
+  font-size:30px;font-weight:1000;
+  text-shadow:0 0 15px #ffc45c33;
 }
-
-.page {
-  display: none;
-  padding: 25px 16px;
-  max-width: 850px;
-  margin: auto;
+.signal-direction.buy{color:var(--green)}
+.signal-direction.sell{color:var(--red)}
+.signal-row{
+  display:flex;justify-content:space-between;gap:15px;
+  padding:12px 0;border-bottom:1px solid #ffffff0d;font-size:12px;
 }
-
-.page.active {
-  display: block;
+.signal-row:last-child{border-bottom:0}
+.signal-row span{color:var(--muted)}
+.signal-row strong{text-align:right;overflow-wrap:anywhere}
+.info-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.info-item{
+  padding:15px;border:1px solid #ffffff0c;
+  border-radius:6px;background:#ffffff05;
 }
-
-.hero {
-  text-align: center;
-  padding-top: 65px;
+.info-item small{display:block;margin-bottom:8px;color:var(--muted);font-size:9px;letter-spacing:1px}
+.info-item strong{color:var(--white);font-size:12px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin:19px 0}
+.action-button{
+  flex:1;min-width:140px;padding:15px;
+  border:1px solid var(--green);border-radius:5px;
+  background:var(--green);color:#001a09;
+  font-size:10px;font-weight:1000;letter-spacing:1px;
 }
+.action-button.secondary{background:transparent;color:var(--green)}
+.action-button:hover{box-shadow:0 0 20px #00ff7833}
+.last-update{margin-top:14px;color:#73917c;font-size:10px}
+.note{margin-top:13px;color:var(--muted);font-size:11px;line-height:1.7}
 
-.hero h1 {
-  color: var(--green);
-  font-size: 35px;
-  margin-bottom: 15px;
-  line-height: 1.2;
+/* CHART */
+.chart-top{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:12px;margin-bottom:17px;
 }
-
-.hero p {
-  color: #a8b8aa;
-  line-height: 1.6;
-  margin-bottom: 30px;
+.chart-top h2{color:var(--green);font-size:19px;letter-spacing:2px}
+.chart-frame{
+  width:100%;height:min(72vh,700px);min-height:480px;
+  overflow:hidden;border:1px solid var(--line);border-radius:8px;
+  background:#07120a;
 }
-
-button {
-  border: 1px solid var(--green);
-  background: var(--green);
-  color: #001b09;
-  padding: 14px 25px;
-  border-radius: 7px;
-  font-weight: bold;
-  font-size: 15px;
-  cursor: pointer;
+.chart-frame iframe{width:100%;height:100%;border:0}
+footer{
+  padding:24px 12px;text-align:center;color:#587260;
+  border-top:1px solid #00ff7815;
+  font-size:9px;letter-spacing:2px;line-height:2;
 }
-
-button.secondary {
-  background: transparent;
-  color: var(--green);
+@media(max-width:700px){
+  .status-grid{grid-template-columns:repeat(2,1fr)}
+  .metrics{grid-template-columns:repeat(2,1fr)}
+  .topbar{padding:12px 4%}
+  .brand{font-size:15px}
+  .top-button{padding:9px;font-size:9px}
+  .container{padding-top:18px}
+  .chart-frame{min-height:500px}
 }
-
-button:active {
-  transform: scale(.97);
-}
-
-.section-title {
-  color: var(--green);
-  font-size: 23px;
-  margin: 10px 0 20px;
-}
-
-.status {
-  background: var(--panel);
-  border: 1px solid #176a35;
-  border-radius: 10px;
-  padding: 17px;
-  margin-bottom: 15px;
-}
-
-.status-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 10px 0;
-  color: #c4d5c7;
-}
-
-.online {
-  color: var(--green);
-  font-weight: bold;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  margin-bottom: 15px;
-}
-
-.box {
-  background: var(--panel);
-  border: 1px solid #174d2b;
-  border-radius: 9px;
-  padding: 17px 12px;
-  min-height: 90px;
-}
-
-.box small {
-  display: block;
-  color: #94a596;
-  margin-bottom: 12px;
-}
-
-.box strong {
-  color: var(--green);
-  font-size: 19px;
-  overflow-wrap: anywhere;
-}
-
-.signal {
-  background: #0b160e;
-  border: 1px solid var(--green);
-  border-radius: 10px;
-  padding: 20px;
-  margin-bottom: 15px;
-}
-
-.signal h3 {
-  color: var(--green);
-  margin-bottom: 15px;
-}
-
-.signal-value {
-  font-size: 28px;
-  font-weight: bold;
-  color: var(--green);
-  margin-bottom: 16px;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 18px 0;
-}
-
-.note {
-  color: #849287;
-  font-size: 12px;
-  line-height: 1.5;
-  margin-top: 18px;
-}
-
-footer {
-  text-align: center;
-  padding: 25px 10px;
-  color: #66766a;
-  font-size: 12px;
-}
-
-@media(max-width:450px) {
-  .hero h1 { font-size: 29px; }
-  .grid { gap: 9px; }
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;scroll-behavior:auto!important}
 }
 </style>
 </head>
 
 <body>
 
-<header>
-  <div class="logo">ELITEPIPS PREMIUM</div>
-  <div class="flag" title="Shqipëria">🦅</div>
-</header>
-
-<!-- FAQJA KRYESORE -->
-<section id="home" class="page active">
-  <div class="hero">
-    <h1>ELITEPIPS<br>BOT PREMIUM</h1>
-    <p>
-      QUANTUM GOLD - INTELLIGENCE 2.2<br>
-      Professional XAUUSD Signal System<br>
-      Manual MT5 Trading
-    </p>
-    <button onclick="showPage('dashboard')">HYR NË SISTEM</button>
-    <p class="note">BLACK • NEON GREEN • ALBANIAN POWER</p>
+<section id="intro">
+  <div class="wallpaper" id="wallpaper"></div>
+  <div class="intro-content">
+    <div class="intro-line"></div>
+    <div class="intro-title">ELITEPIPS</div>
+    <div class="intro-subtitle">INSTITUTIONAL GOLD TERMINAL</div>
+    <button class="enter-button" onclick="enterSystem()">HYR NË ELITEPIPS</button>
+    <div class="intro-footer">XAUUSD • LIVE MARKET • MANUAL MT5</div>
   </div>
 </section>
 
-<!-- DASHBOARD -->
-<section id="dashboard" class="page">
-  <h2 class="section-title">SYSTEM DASHBOARD</h2>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">ELITEPIPS<small>INSTITUTIONAL TERMINAL</small></div>
+    <div class="top-actions">
+      <button class="top-button" id="refreshButton" onclick="loadData()">↻ REFRESH</button>
+      <button class="top-button" onclick="showPage('dashboard')">HOME</button>
+    </div>
+  </header>
 
-  <div class="status">
-    <div class="status-line">
-      <span>BOT STATUS</span>
-      <strong id="botStatus">DUKE KONTROLLUAR...</strong>
-    </div>
-    <div class="status-line">
-      <span>SYMBOL</span>
-      <strong>XAUUSD</strong>
-    </div>
-    <div class="status-line">
-      <span>PROVIDER</span>
-      <strong>BIQUOTE</strong>
-    </div>
-    <div class="status-line">
-      <span>MODE</span>
-      <strong>MANUAL MT5</strong>
-    </div>
-    <div class="status-line">
-      <span>DISCORD</span>
-      <strong id="discordStatus">...</strong>
-    </div>
-    <div class="status-line">
-      <span>KV DATABASE</span>
-      <strong id="kvStatus">...</strong>
-    </div>
-  </div>
+  <main class="container">
 
-  <div class="signal">
-    <h3>LATEST TRADING SIGNAL</h3>
-    <div class="signal-value" id="signal">WAIT</div>
-    <div class="status-line">
-      <span>Entry</span>
-      <strong id="entry">--</strong>
-    </div>
-    <div class="status-line">
-      <span>Stop Loss</span>
-      <strong id="sl">--</strong>
-    </div>
-    <div class="status-line">
-      <span>Take Profit</span>
-      <strong id="tp">--</strong>
-    </div>
-    <div class="status-line">
-      <span>Timeframe</span>
-      <strong id="timeframe">H1 / M15 / M5</strong>
-    </div>
-  </div>
+    <section id="dashboard" class="page active">
+      <div class="hero">
+        <div class="eyebrow">ELITEPIPS TERMINAL • XAUUSD • LIVE MARKET VIEW</div>
+        <h1>INSTITUTIONAL <span>GOLD</span> ANALYSIS</h1>
+        <p>Professional market intelligence • Multi-timeframe analysis • Selective trading opportunities • Manual MT5 execution</p>
+      </div>
 
-  <div class="grid">
-    <div class="box">
-      <small>STRATEGY</small>
-      <strong>INTELLIGENCE 2.2</strong>
-    </div>
-    <div class="box">
-      <small>MAX SIGNALS / DAY</small>
-      <strong>5</strong>
-    </div>
-    <div class="box">
-      <small>TRADING PAIR</small>
-      <strong>XAUUSD</strong>
-    </div>
-    <div class="box">
-      <small>EXECUTION</small>
-      <strong>MANUAL</strong>
-    </div>
-  </div>
+      <h2 class="section-title">LIVE SYSTEM CONNECTIONS</h2>
+      <div class="status-grid">
+        <div class="status-card"><small>BOT STATUS</small><strong id="botStatus">CHECKING...</strong></div>
+        <div class="status-card"><small>DISCORD</small><strong id="discordStatus">CHECKING...</strong></div>
+        <div class="status-card"><small>KV DATABASE</small><strong id="kvStatus">CHECKING...</strong></div>
+        <div class="status-card"><small>DATA PROVIDER</small><strong id="providerStatus">BIQUOTE</strong></div>
+        <div class="status-card"><small>TRADING MODE</small><strong>MANUAL MT5</strong></div>
+        <div class="status-card"><small>MARKET SYMBOL</small><strong>XAUUSD</strong></div>
+      </div>
 
-  <div class="actions">
-    <button onclick="loadData()">REFRESH SIGNAL</button>
-    <button class="secondary" onclick="openChart()">CHART ELITEPIPS</button>
-    <button class="secondary" onclick="showPage('home')">BACK</button>
-  </div>
+      <h2 class="section-title">ENGINE CONFIGURATION</h2>
+      <div class="metrics">
+        <div class="metric"><small>ACTIVE STRATEGY</small><strong id="strategy">--</strong></div>
+        <div class="metric"><small>TIMEFRAMES</small><strong id="timeframes">H1 / M15 / M5</strong></div>
+        <div class="metric"><small>DAILY SIGNAL LIMIT</small><strong id="dailyLimit">--</strong></div>
+      </div>
 
-  <div class="status">
-    <h3 style="color:var(--green);margin-bottom:12px">SYSTEM INFORMATION</h3>
-    <p style="color:#aab9ad;line-height:1.6">
-      Strategy: QUANTUM GOLD - INTELLIGENCE 2.2<br>
-      Timeframes: H1 / M15 / M5<br>
-      Signals: Selective setups only<br>
-      Trading: Manual MT5
-    </p>
-    <p class="note" id="lastUpdate">Waiting for data...</p>
-  </div>
+      <h2 class="section-title">CURRENT MARKET ANALYSIS</h2>
+      <div class="panel">
+        <div class="panel-heading">
+          <span>ELITEPIPS PRO • XAUUSD</span>
+          <span id="signalTime">LATEST</span>
+        </div>
+        <div class="signal-direction" id="signal">WAIT</div>
+        <div class="signal-row"><span>ENTRY PRICE</span><strong id="entry">--</strong></div>
+        <div class="signal-row"><span>STOP LOSS</span><strong id="sl">--</strong></div>
+        <div class="signal-row"><span>TAKE PROFIT 1</span><strong id="tp1">--</strong></div>
+        <div class="signal-row"><span>TAKE PROFIT 2</span><strong id="tp2">--</strong></div>
+        <div class="signal-row"><span>RISK / REWARD</span><strong id="rr">--</strong></div>
+        <div class="signal-row"><span>SETUP SCORE</span><strong id="score">--</strong></div>
+        <div class="signal-row"><span>TIMEFRAME</span><strong id="signalTimeframe">H1 / M15 / M5</strong></div>
+        <div class="signal-row"><span>ENGINE STATUS / REASON</span><strong id="signalReason">Waiting for market data</strong></div>
+      </div>
 
-  <p class="note">
-    Sinjalet janë analiza të tregut dhe nuk garantojnë fitim.
-    Kontrollo riskun dhe konfirmo çdo pozicion vetë në MT5.
-  </p>
-</section>
+      <div class="actions">
+        <button class="action-button" onclick="loadData()">↻ REFRESH MARKET DATA</button>
+        <button class="action-button secondary" onclick="showPage('chart')">▥ OPEN TRADING CHART</button>
+      </div>
 
-<footer>
-  ELITEPIPS BOT PREMIUM © 2026<br>
-  POWERED BY QUANTUM GOLD
-</footer>
+      <h2 class="section-title">SYSTEM DETAILS</h2>
+      <div class="panel">
+        <div class="panel-heading"><span>ENGINE INFORMATION</span><span class="online">● TERMINAL</span></div>
+        <div class="info-grid">
+          <div class="info-item"><small>STRATEGY ENGINE</small><strong id="strategyInfo">Loading...</strong></div>
+          <div class="info-item"><small>MARKET</small><strong>GOLD / XAUUSD</strong></div>
+          <div class="info-item"><small>ANALYSIS</small><strong>H1 • M15 • M5</strong></div>
+          <div class="info-item"><small>EXECUTION</small><strong>MANUAL MT5 ONLY</strong></div>
+          <div class="info-item"><small>DISCORD ALERTS</small><strong id="discordInfo">Checking...</strong></div>
+          <div class="info-item"><small>DATABASE</small><strong id="kvInfo">Checking...</strong></div>
+        </div>
+        <p class="last-update" id="lastUpdate">Waiting for connection...</p>
+      </div>
+
+      <p class="note">Ky panel paraqet të dhëna teknike të sistemit dhe analizën e tregut. Nuk paraqet fitime të garantuara ose rezultate të simuluara. Çdo pozicion ekzekutohet manualisht nga përdoruesi.</p>
+    </section>
+
+    <section id="chart" class="page">
+      <div class="chart-top">
+        <h2>XAUUSD MARKET CHART</h2>
+        <button class="top-button" onclick="showPage('dashboard')">← BACK</button>
+      </div>
+      <div class="panel">
+        <div class="panel-heading"><span>TRADINGVIEW PROFESSIONAL CHART</span><span class="online">XAUUSD</span></div>
+        <div class="chart-frame">
+          <iframe
+            title="TradingView XAUUSD Chart"
+            src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&interval=15&hidesidetoolbar=0&symboledit=1&saveimage=1&toolbarbg=08170d&theme=dark&style=1&timezone=Etc%2FUTC&withdateranges=1&hideideas=1&locale=en"
+            loading="lazy"
+            allowfullscreen>
+          </iframe>
+        </div>
+        <p class="note">Grafiku ofrohet nga TradingView. Çmimi dhe feed-i mund të ndryshojnë nga platforma e brokerit.</p>
+        <div class="actions">
+          <button class="action-button secondary" onclick="window.open('https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD','_blank','noopener')">OPEN FULL TRADINGVIEW</button>
+          <button class="action-button" onclick="showPage('dashboard')">BACK TO TERMINAL</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>ELITEPIPS INSTITUTIONAL TERMINAL © 2026<br>XAUUSD • QUANTUM GOLD • MANUAL MT5</footer>
+</div>
 
 <script>
-const API = "https://pinjolli-trade-bot-v2.tradee679.workers.dev";
+"use strict";
 
-function showPage(page) {
-  document.querySelectorAll(".page").forEach(p => {
-    p.classList.remove("active");
+const API="https://pinjolli-trade-bot-v2.tradee679.workers.dev";
+const $=id=>document.getElementById(id);
+
+function createWallpaper(){
+  $("wallpaper").innerHTML=Array.from({length:100},()=>"<span>ELITEPIPS</span>").join("");
+}
+
+function enterSystem(){
+  $("intro").classList.add("hide");
+  $("app").classList.add("visible");
+  try{sessionStorage.setItem("elitepipsEntered","yes")}catch(e){}
+  loadData();
+}
+
+function showPage(page){
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  $(page).classList.add("active");
+  window.scrollTo({top:0,behavior:"smooth"});
+  if(page==="dashboard")loadData();
+}
+
+function value(v){
+  if(v===undefined||v===null||v==="")return "--";
+  if(typeof v==="object")return JSON.stringify(v);
+  return String(v);
+}
+
+function setStatus(id,active){
+  const el=$(id);
+  el.textContent=active?"● ONLINE":"● OFFLINE";
+  el.className=active?"online":"offline";
+}
+
+async function fetchJSON(path){
+  const response=await fetch(API+path,{
+    method:"GET",cache:"no-store",
+    headers:{"Accept":"application/json"}
   });
-  document.getElementById(page).classList.add("active");
-
-  if (page === "dashboard") loadData();
+  if(!response.ok)throw new Error("HTTP "+response.status);
+  return response.json();
 }
 
-function openChart() {
-  window.open(
-    "https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD",
-    "_blank"
-  );
-}
+function updateSignal(result){
+  if(!result||typeof result!=="object")return;
 
-function displayValue(value) {
-  if (value === undefined || value === null || value === "") return "--";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
+  const direction=String(
+    result.direction||result.signal||result.action||result.status||"WAIT"
+  ).toUpperCase();
 
-async function loadData() {
-  document.getElementById("botStatus").textContent = "CHECKING...";
+  $("signal").textContent=direction;
+  $("signal").className="signal-direction";
 
-  try {
-    const response = await fetch(API + "/health", {
-      cache: "no-store"
-    });
+  if(direction.includes("BUY"))$("signal").classList.add("buy");
+  else if(direction.includes("SELL"))$("signal").classList.add("sell");
 
-    if (!response.ok) throw new Error("Health error");
+  $("entry").textContent=value(result.entry);
+  $("sl").textContent=value(result.stopLoss??result.sl);
+  $("tp1").textContent=value(result.takeProfit1??result.tp1);
+  $("tp2").textContent=value(result.takeProfit2??result.tp2);
+  $("rr").textContent=value(result.riskReward);
+  $("score").textContent=value(result.score);
+  $("signalTimeframe").textContent=value(result.timeframe||"H1 / M15 / M5");
+  $("signalReason").textContent=value(result.reason||result.message||result.status);
 
-    const health = await response.json();
-
-    document.getElementById("botStatus").textContent =
-      health.status === "online" ? "● ONLINE" : "● OFFLINE";
-
-    document.getElementById("botStatus").className =
-      health.status === "online" ? "online" : "";
-
-    document.getElementById("discordStatus").textContent =
-      health.discord ? "ACTIVE" : "OFF";
-
-    document.getElementById("kvStatus").textContent =
-      health.kv ? "ACTIVE" : "OFF";
-
-  } catch (error) {
-    document.getElementById("botStatus").textContent = "CONNECTION ERROR";
-  }
-
-  try {
-    const response = await fetch(API + "/api/signal", {
-      cache: "no-store"
-    });
-
-    if (!response.ok) throw new Error("Signal error");
-
-    const data = await response.json();
-
-    const result = data.signal || data;
-    const direction = result.direction || result.signal || result.action || "WAIT";
-
-    document.getElementById("signal").textContent =
-      String(direction).toUpperCase();
-
-    document.getElementById("entry").textContent =
-      displayValue(result.entry);
-
-    document.getElementById("sl").textContent =
-      displayValue(result.sl ?? result.stopLoss);
-
-    document.getElementById("tp").textContent =
-      displayValue(result.tp ?? result.takeProfit);
-
-    document.getElementById("timeframe").textContent =
-      displayValue(result.timeframe || "H1 / M15 / M5");
-
-    document.getElementById("lastUpdate").textContent =
-      "Last update: " + new Date().toLocaleString("sq-AL");
-
-  } catch (error) {
-    document.getElementById("signal").textContent = "WAIT";
-    document.getElementById("lastUpdate").textContent =
-      "Signal data unavailable. Try REFRESH SIGNAL.";
+  if(result.timestamp){
+    const d=new Date(result.timestamp);
+    $("signalTime").textContent=Number.isNaN(d.getTime())?"LATEST":d.toLocaleTimeString("sq-AL");
+  }else{
+    $("signalTime").textContent="LATEST";
   }
 }
 
+async function loadData(){
+  const button=$("refreshButton");
+  button.disabled=true;
+  button.textContent="↻ LOADING...";
+
+  try{
+    const h=await fetchJSON("/health");
+
+    setStatus("botStatus",h.status==="online");
+    setStatus("discordStatus",h.discord===true);
+    setStatus("kvStatus",h.kv===true);
+
+    $("providerStatus").textContent=value(h.provider||"BIQUOTE");
+    $("strategy").textContent=value(h.strategy||"--");
+    $("strategyInfo").textContent=value(h.strategy||"--");
+    $("timeframes").textContent=Array.isArray(h.timeframes)?h.timeframes.join(" / "):"H1 / M15 / M5";
+    $("dailyLimit").textContent=value(h.dailySignalLimit??h.dailyLimit??"--");
+    $("discordInfo").textContent=h.discord===true?"ACTIVE":"INACTIVE";
+    $("kvInfo").textContent=h.kv===true?"ACTIVE":"INACTIVE";
+  }catch(e){
+    $("botStatus").textContent="● CONNECTION ERROR";
+    $("botStatus").className="offline";
+  }
+
+  try{
+    const data=await fetchJSON("/api/signal");
+    let result=data.signal??data;
+    if(Array.isArray(result))result=result[0]??null;
+
+    if(result)updateSignal(result);
+    else{
+      $("signal").textContent="WAIT";
+      $("signalReason").textContent="No signal currently available";
+    }
+  }catch(e){
+    $("signal").textContent="WAIT";
+    $("signalReason").textContent="Signal endpoint unavailable";
+  }
+
+  $("lastUpdate").textContent="Last checked: "+new Date().toLocaleString("sq-AL");
+  button.disabled=false;
+  button.textContent="↻ REFRESH";
+}
+
+createWallpaper();
+
+try{
+  if(sessionStorage.getItem("elitepipsEntered")==="yes"){
+    $("intro").classList.add("hide");
+    $("app").classList.add("visible");
+    loadData();
+  }
+}catch(e){}
 </script>
 </body>
 </html>
