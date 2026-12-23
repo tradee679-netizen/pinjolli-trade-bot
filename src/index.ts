@@ -1,10 +1,11 @@
+
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.7
+ * QUANTUM GOLD - INTELLIGENCE 5.0
  *
- * H1: Trend + market regime
+ * H1: Trend + market regime 5.0
  * M15: Liquidity Sweep + Confirmed BOS
- * M5: Displacement + FVG + Retest
+ * M5: Displacement + FVG + Retest + Rejection
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
@@ -35,6 +36,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
+  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 5.0",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
@@ -573,6 +575,23 @@ async function processEngineResult(
   const dedupeKey = `elite:dedupe:${fingerprint}`;
   const pendingKey = pendingDiscordKey(fingerprint);
 
+  // Check pending delivery first.
+  // A pending signal must not be misreported as a new duplicate.
+  const existingPending =
+    await env.SIGNAL_KV.get(pendingKey);
+
+  if (existingPending) {
+    await saveLatestResult(env, {
+      status: "SIGNAL",
+      reason: "SIGNAL PENDING DISCORD DELIVERY",
+      timestamp,
+      spread,
+      signal
+    });
+
+    return;
+  }
+
   const existingDedupe =
     await env.SIGNAL_KV.get(dedupeKey);
 
@@ -593,21 +612,6 @@ async function processEngineResult(
       timestamp,
       spread,
       signal: null
-    });
-
-    return;
-  }
-
-  const existingPending =
-    await env.SIGNAL_KV.get(pendingKey);
-
-  if (existingPending) {
-    await saveLatestResult(env, {
-      status: "SIGNAL",
-      reason: "SIGNAL PENDING DISCORD DELIVERY",
-      timestamp,
-      spread,
-      signal
     });
 
     return;
@@ -733,7 +737,7 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 4.7",
+      strategy: CONFIG.STRATEGY,
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
@@ -741,7 +745,8 @@ async function handleRequest(
       duplicateProtectionHours: 6,
       discordRetryQueue: true,
       discordRetryTtlHours: 24,
-      fixedSignalInterval: false
+      fixedSignalInterval: false,
+      automaticTrading: false
     });
   }
 
