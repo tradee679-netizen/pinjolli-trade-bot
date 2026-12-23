@@ -1,8 +1,9 @@
+
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.7
+ * QUANTUM GOLD - INTELLIGENCE 4.8
  *
- * H1: Direction + market regime
+ * H1: Direction + market regime 4.8
  * M15: Liquidity sweep + confirmed BOS
  * M5: Displacement + FVG + retest + rejection
  *
@@ -92,20 +93,17 @@ const CONFIG = {
 
   M15_SECONDS: 900,
 
-  // M15 liquidity structure.
   SWEEP_LOOKBACK: 20,
   STRUCTURE_LOOKBACK: 8,
   MAX_BOS_DELAY: 8,
   MAX_SWEEP_AGE: 16,
 
-  // M5 displacement and FVG.
   MIN_DISPLACEMENT_ATR: 0.55,
   MIN_BODY_RATIO: 0.65,
 
   FVG_LOOKBACK: 16,
   MIN_FVG_ATR: 0.08,
 
-  // More room for a valid retest to form.
   MAX_ENTRY_DISTANCE_ATR: 0.45,
   MAX_RETEST_AGE: 4,
 
@@ -271,6 +269,33 @@ function getH1Direction(candles: Candle[]): Direction | null {
   }
 
   if (fast < middle && last.close < fast && slope < 0) {
+    return "SELL";
+  }
+
+  return null;
+}
+
+/**
+ * H1 4.8 already validates the directional votes.
+ * Use its approved bullish/bearish regime instead of
+ * rejecting a valid 3/4 early trend with a second strict filter.
+ */
+function getApprovedRegimeDirection(
+  reason: string
+): Direction | null {
+  const normalized = reason.trim().toUpperCase();
+
+  if (
+    normalized.startsWith("CONFIRMED BULLISH H1 TREND") ||
+    normalized.startsWith("EARLY BULLISH H1 BIAS")
+  ) {
+    return "BUY";
+  }
+
+  if (
+    normalized.startsWith("CONFIRMED BEARISH H1 TREND") ||
+    normalized.startsWith("EARLY BEARISH H1 BIAS")
+  ) {
     return "SELL";
   }
 
@@ -676,7 +701,13 @@ export function generateSignal(input: {
     return wait("H1 TREND STRENGTH TOO WEAK");
   }
 
-  const h1Direction = getH1Direction(h1);
+  // H1 4.8 directional decision.
+  // Early 3/4 vote bias is accepted only when H1 regime approves it.
+  const approvedDirection =
+    getApprovedRegimeDirection(regime.reason);
+
+  const h1Direction =
+    approvedDirection ?? getH1Direction(h1);
 
   if (!h1Direction) {
     return wait("H1 DIRECTION NOT CLEAR");
@@ -821,9 +852,9 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 4.7",
-      "H1 MARKET REGIME VALIDATION",
-      "H1 EMA20 EMA50 DIRECTIONAL ALIGNMENT",
+      "QUANTUM GOLD INTELLIGENCE 4.8",
+      "H1 REGIME 4.8 - FOUR VOTE DIRECTIONAL VALIDATION",
+      "H1 EARLY TREND 3/4 VOTE APPROVAL",
       "H1 ADX STRENGTH VALIDATION",
       "M15 EXTERNAL LIQUIDITY SWEEP",
       "M15 CONFIRMED BREAK OF STRUCTURE",
@@ -847,7 +878,7 @@ export function generateSignal(input: {
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 4.7 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 4.8 SETUP CONFIRMED",
     signal
   };
 }
