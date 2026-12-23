@@ -11,5 +11,13 @@ binding = "ASSETS"
 binding = "SIGNAL_KV"
 id = "8320671f3860410681e4eeaac706dbdd"
 
+[[durable_objects.bindings]]
+name = "SIGNAL_DEDUPE"
+class_name = "SignalDedupe"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalDedupe"]
+
 [triggers]
 crons = ["* * * * *"]
