@@ -81,7 +81,8 @@ const CONFIG = {
   EMA_MIDDLE: 50,
   ATR_PERIOD: 14,
 
-  MIN_H1_ADX: 14,
+  // Must match regime.ts EARLY_ADX: 12.5
+  MIN_H1_ADX: 12.5,
   MIN_REGIME_CONFIDENCE: 50,
 
   MAX_SPREAD: 0.75,
