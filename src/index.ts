@@ -581,10 +581,11 @@ async function processEngineResult(
   const dedupeKey = `elite:dedupe:${fingerprint}`;
   const pendingKey = pendingDiscordKey(fingerprint);
 
-  const alreadySent =
+  // Block both reserved and already-sent fingerprints.
+  const existingDedupe =
     await env.SIGNAL_KV.get(dedupeKey);
 
-  if (alreadySent === "sent") {
+  if (existingDedupe !== null) {
     await saveAnalysis(env, {
       id,
       timestamp,
@@ -620,6 +621,14 @@ async function processEngineResult(
 
     return;
   }
+
+  // Reserve the fingerprint before saving or sending.
+  // KV is eventually consistent; this is not an atomic lock.
+  await env.SIGNAL_KV.put(
+    dedupeKey,
+    "reserved",
+    { expirationTtl: CONFIG.DEDUPE_TTL }
+  );
 
   const pendingRecord: PendingDiscordRecord = {
     fingerprint,
