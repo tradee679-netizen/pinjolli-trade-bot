@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - H1 REGIME ENGINE 5.1
+ * QUANTUM GOLD - H1 REGIME ENGINE 5.2
  *
  * H1: Market regime and directional bias
  * Strong trend: 4/4 directional votes.
@@ -64,6 +64,7 @@ const CFG = {
   EARLY_ADX: 12.5,
   EARLY_EFFICIENCY: 0.045,
   EARLY_SHORT_EFFICIENCY: 0.04,
+  EARLY_PARTIAL_SHORT_EFFICIENCY: 0.08,
   EARLY_SLOPE: 0.006,
   EARLY_DI_GAP: 3,
 
@@ -559,14 +560,23 @@ export function detectMarketRegime(
   const fullAlignment =
     bullishVotes === 4 || bearishVotes === 4;
 
+  /*
+   * 4/4 alignment:
+   * Existing efficiency confirmation is preserved.
+   *
+   * 3/4 alignment:
+   * Allow either sufficient medium-term efficiency
+   * or stronger short-term efficiency.
+   * Other quality filters remain mandatory.
+   */
   const efficiencyConfirmed = fullAlignment
     ? (
         eff20 >= CFG.EARLY_EFFICIENCY ||
         eff10 >= CFG.EARLY_SHORT_EFFICIENCY
       )
     : (
-        eff20 >= CFG.EARLY_EFFICIENCY &&
-        eff10 >= CFG.EARLY_SHORT_EFFICIENCY
+        eff20 >= CFG.EARLY_EFFICIENCY ||
+        eff10 >= CFG.EARLY_PARTIAL_SHORT_EFFICIENCY
       );
 
   const earlyQuality =
