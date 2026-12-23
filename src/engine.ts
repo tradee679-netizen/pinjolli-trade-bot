@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.4
+ * QUANTUM GOLD - INTELLIGENCE 4.6
  *
  * H1: Trend + market regime
  * M15: Liquidity sweep + confirmed BOS
@@ -86,7 +86,10 @@ const CONFIG = {
   EMA_MIDDLE: 50,
   ATR_PERIOD: 14,
 
-  MIN_H1_ADX: 17,
+  // Synced with regime engine 4.6.
+  // Lower ADX is allowed only when regime alignment,
+  // M15 structure and M5 confirmation are present.
+  MIN_H1_ADX: 14,
   MIN_REGIME_CONFIDENCE: 50,
 
   MAX_SPREAD: 0.75,
@@ -717,9 +720,8 @@ export function generateSignal(input: {
 
   const latestM5 = m5[m5.length - 1];
 
-  // Use executable-side quote when available:
   // BUY enters at ASK; SELL enters at BID.
-  // Until index.ts supplies quotes, retain a backward-compatible close fallback.
+  // Backward-compatible close fallback if quote is unavailable.
   const entry = hasBidAsk
     ? sweep.direction === "BUY"
       ? input.ask!
@@ -823,7 +825,7 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 4.4",
+      "QUANTUM GOLD INTELLIGENCE 4.6",
       "H1 EMA20 EMA50 DIRECTIONAL ALIGNMENT",
       "H1 MARKET REGIME VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
@@ -849,7 +851,7 @@ export function generateSignal(input: {
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 4.4 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 4.6 SETUP CONFIRMED",
     signal
   };
 }
