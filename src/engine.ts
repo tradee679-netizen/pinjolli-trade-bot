@@ -1,10 +1,10 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 5.0
+ * QUANTUM GOLD - INTELLIGENCE ENGINE 5.1
  *
- * H1: Direction + market regime 5.0
- * M15: Liquidity sweep + confirmed BOS
+ * H1: Structured market regime + directional bias
+ * M15: External liquidity sweep + confirmed BOS
  * M5: Displacement + FVG + retest + rejection
  *
  * XAUUSD | MANUAL MT5 ONLY
@@ -17,7 +17,8 @@
 
 import {
   detectMarketRegime,
-  type RegimeCandle
+  type RegimeCandle,
+  type RegimeDirection
 } from "./regime";
 
 export interface Candle {
@@ -78,8 +79,6 @@ const CONFIG = {
   MIN_M15_CANDLES: 120,
   MIN_M5_CANDLES: 120,
 
-  EMA_FAST: 20,
-  EMA_MIDDLE: 50,
   ATR_PERIOD: 14,
 
   MIN_H1_ADX: 12.5,
@@ -165,24 +164,6 @@ function cleanCandles(input: Candle[]): Candle[] {
   );
 }
 
-function ema(values: number[], period: number): number {
-  if (values.length < period) return NaN;
-
-  const multiplier = 2 / (period + 1);
-
-  let result = values
-    .slice(0, period)
-    .reduce((sum, value) => sum + value, 0) / period;
-
-  for (let i = period; i < values.length; i++) {
-    result =
-      values[i] * multiplier +
-      result * (1 - multiplier);
-  }
-
-  return result;
-}
-
 function atr(candles: Candle[], period = 14): number {
   if (candles.length < period + 1) return NaN;
 
@@ -245,28 +226,6 @@ function checkFreshness(
   return null;
 }
 
-function getApprovedRegimeDirection(
-  reason: string
-): Direction | null {
-  const normalized = reason.trim().toUpperCase();
-
-  if (
-    normalized.startsWith("CONFIRMED BULLISH H1 TREND") ||
-    normalized.startsWith("EARLY BULLISH H1 BIAS")
-  ) {
-    return "BUY";
-  }
-
-  if (
-    normalized.startsWith("CONFIRMED BEARISH H1 TREND") ||
-    normalized.startsWith("EARLY BEARISH H1 BIAS")
-  ) {
-    return "SELL";
-  }
-
-  return null;
-}
-
 function detectSweepAndBOS(
   candles: Candle[]
 ): SweepSetup | null {
@@ -299,13 +258,26 @@ function detectSweepAndBOS(
       internal.length !== CONFIG.STRUCTURE_LOOKBACK
     ) continue;
 
-    const liquidityLow = Math.min(...external.map(c => c.low));
-    const liquidityHigh = Math.max(...external.map(c => c.high));
+    const liquidityLow = Math.min(
+      ...external.map(c => c.low)
+    );
 
-    const internalHigh = Math.max(...internal.map(c => c.high));
-    const internalLow = Math.min(...internal.map(c => c.low));
+    const liquidityHigh = Math.max(
+      ...external.map(c => c.high)
+    );
 
-    const range = Math.max(sweep.high - sweep.low, 0.000001);
+    const internalHigh = Math.max(
+      ...internal.map(c => c.high)
+    );
+
+    const internalLow = Math.min(
+      ...internal.map(c => c.low)
+    );
+
+    const range = Math.max(
+      sweep.high - sweep.low,
+      0.000001
+    );
 
     const bullishSweep =
       sweep.low < liquidityLow &&
@@ -319,10 +291,13 @@ function detectSweepAndBOS(
 
     if (!bullishSweep && !bearishSweep) continue;
 
-    const direction: Direction = bullishSweep ? "BUY" : "SELL";
+    const direction: Direction =
+      bullishSweep ? "BUY" : "SELL";
 
     const structureLevel =
-      direction === "BUY" ? internalHigh : internalLow;
+      direction === "BUY"
+        ? internalHigh
+        : internalLow;
 
     const lastBosIndex = Math.min(
       latest,
@@ -360,7 +335,8 @@ function detectSweepAndBOS(
 
       const bosStrength = Math.max(
         0,
-        bosDistance / Math.max(bos.high - bos.low, 0.000001)
+        bosDistance /
+          Math.max(bos.high - bos.low, 0.000001)
       );
 
       return {
@@ -368,7 +344,10 @@ function detectSweepAndBOS(
         sweepIndex,
         bosIndex,
         structureLevel,
-        extreme: direction === "BUY" ? sweep.low : sweep.high,
+        extreme:
+          direction === "BUY"
+            ? sweep.low
+            : sweep.high,
         sweepQuality,
         bosStrength
       };
@@ -385,14 +364,19 @@ function findFVG(
   currentATR: number
 ): FVGSetup | null {
   const latest = candles.length - 1;
-  const first = Math.max(2, latest - CONFIG.FVG_LOOKBACK);
+  const first = Math.max(
+    2,
+    latest - CONFIG.FVG_LOOKBACK
+  );
 
   for (let i = latest - 1; i >= first; i--) {
     const firstCandle = candles[i - 2];
     const displacement = candles[i - 1];
     const formation = candles[i];
 
-    if (displacement.timestamp < bosCloseTimestamp) continue;
+    if (
+      displacement.timestamp < bosCloseTimestamp
+    ) continue;
 
     const body = Math.abs(
       displacement.close - displacement.open
@@ -406,11 +390,13 @@ function findFVG(
     ) continue;
 
     if (
-      direction === "BUY" && !isBullish(displacement)
+      direction === "BUY" &&
+      !isBullish(displacement)
     ) continue;
 
     if (
-      direction === "SELL" && !isBearish(displacement)
+      direction === "SELL" &&
+      !isBearish(displacement)
     ) continue;
 
     let low: number;
@@ -419,16 +405,20 @@ function findFVG(
     if (direction === "BUY") {
       low = firstCandle.high;
       high = formation.low;
+
       if (high <= low) continue;
     } else {
       low = formation.high;
       high = firstCandle.low;
+
       if (high <= low) continue;
     }
 
     const gapSize = high - low;
 
-    if (gapSize < currentATR * CONFIG.MIN_FVG_ATR) continue;
+    if (
+      gapSize < currentATR * CONFIG.MIN_FVG_ATR
+    ) continue;
 
     const gapATR = gapSize / currentATR;
 
@@ -446,7 +436,11 @@ function findFVG(
 
       let invalidated = false;
 
-      for (let j = i + 1; j <= retestIndex; j++) {
+      for (
+        let j = i + 1;
+        j <= retestIndex;
+        j++
+      ) {
         if (
           direction === "BUY" &&
           candles[j].close < low
@@ -476,16 +470,21 @@ function findFVG(
 
       const rejection =
         direction === "BUY"
-          ? isBullish(retest) && retest.close >= midpoint
-          : isBearish(retest) && retest.close <= midpoint;
+          ? isBullish(retest) &&
+            retest.close >= midpoint
+          : isBearish(retest) &&
+            retest.close <= midpoint;
 
       if (!rejection) continue;
 
-      const distance = Math.abs(retest.close - midpoint);
+      const distance = Math.abs(
+        retest.close - midpoint
+      );
 
-      if (distance > currentATR * CONFIG.MAX_ENTRY_DISTANCE_ATR) {
-        continue;
-      }
+      if (
+        distance >
+        currentATR * CONFIG.MAX_ENTRY_DISTANCE_ATR
+      ) continue;
 
       return {
         direction,
@@ -539,7 +538,7 @@ function calculateScore(
   const displacementPoints = Math.min(
     18,
     Math.max(0, (bodyATR / 1.2) * 12) +
-    Math.min(6, bodyRatio * 6)
+      Math.min(6, bodyRatio * 6)
   );
 
   const fvgPoints = Math.min(
@@ -552,7 +551,8 @@ function calculateScore(
     Math.max(0, zone.rejectionStrength * 12)
   );
 
-  const freshnessPoints = retestAge === 0 ? 8 :
+  const freshnessPoints =
+    retestAge === 0 ? 8 :
     retestAge <= 2 ? 6 : 4;
 
   const spreadPoints =
@@ -570,7 +570,16 @@ function calculateScore(
     freshnessPoints +
     spreadPoints;
 
-  return Math.max(0, Math.min(100, Math.round(total)));
+  return Math.max(
+    0,
+    Math.min(100, Math.round(total))
+  );
+}
+
+function isValidDirection(
+  direction: RegimeDirection | null
+): direction is Direction {
+  return direction === "BUY" || direction === "SELL";
 }
 
 export function generateSignal(input: {
@@ -596,18 +605,30 @@ export function generateSignal(input: {
   }
 
   const h1Fresh = checkFreshness(
-    h1, CONFIG.MAX_H1_AGE, now, "H1"
+    h1,
+    CONFIG.MAX_H1_AGE,
+    now,
+    "H1"
   );
+
   if (h1Fresh) return wait(h1Fresh);
 
   const m15Fresh = checkFreshness(
-    m15, CONFIG.MAX_M15_AGE, now, "M15"
+    m15,
+    CONFIG.MAX_M15_AGE,
+    now,
+    "M15"
   );
+
   if (m15Fresh) return wait(m15Fresh);
 
   const m5Fresh = checkFreshness(
-    m5, CONFIG.MAX_M5_AGE, now, "M5"
+    m5,
+    CONFIG.MAX_M5_AGE,
+    now,
+    "M5"
   );
+
   if (m5Fresh) return wait(m5Fresh);
 
   if (
@@ -632,7 +653,8 @@ export function generateSignal(input: {
       return wait("INVALID BID/ASK QUOTE");
     }
 
-    const quoteSpread = input.ask! - input.bid!;
+    const quoteSpread =
+      input.ask! - input.bid!;
 
     if (
       Math.abs(quoteSpread - input.spread) > 0.02
@@ -652,10 +674,15 @@ export function generateSignal(input: {
   const regime = detectMarketRegime(regimeCandles);
 
   if (!regime.allowTrading) {
-    return wait(`H1 REGIME BLOCKED: ${regime.reason}`);
+    return wait(
+      `H1 REGIME BLOCKED: ${regime.reason}`
+    );
   }
 
-  if (regime.confidence < CONFIG.MIN_REGIME_CONFIDENCE) {
+  if (
+    regime.confidence <
+    CONFIG.MIN_REGIME_CONFIDENCE
+  ) {
     return wait("H1 REGIME CONFIDENCE TOO LOW");
   }
 
@@ -666,31 +693,43 @@ export function generateSignal(input: {
     return wait("H1 TREND STRENGTH TOO WEAK");
   }
 
-  const h1Direction =
-    getApprovedRegimeDirection(regime.reason);
+  // Direction comes from structured regime data.
+  // Do not infer BUY/SELL from the reason text.
+  const h1Direction = regime.direction;
 
-  if (!h1Direction) {
-    return wait("H1 DIRECTION NOT CLEAR");
+  if (!isValidDirection(h1Direction)) {
+    return wait("H1 STRUCTURED DIRECTION NOT CLEAR");
   }
 
   const sweep = detectSweepAndBOS(m15);
 
   if (!sweep) {
-    return wait("WAITING FOR M15 LIQUIDITY SWEEP + CONFIRMED BOS");
+    return wait(
+      "WAITING FOR M15 LIQUIDITY SWEEP + CONFIRMED BOS"
+    );
   }
 
   if (sweep.direction !== h1Direction) {
-    return wait("M15 STRUCTURE CONFLICTS WITH H1 TREND");
+    return wait(
+      "M15 STRUCTURE CONFLICTS WITH H1 TREND"
+    );
   }
 
-  const currentATR = atr(m5, CONFIG.ATR_PERIOD);
+  const currentATR = atr(
+    m5,
+    CONFIG.ATR_PERIOD
+  );
 
-  if (!valid(currentATR) || currentATR <= 0) {
+  if (
+    !valid(currentATR) ||
+    currentATR <= 0
+  ) {
     return wait("M5 ATR DATA INVALID");
   }
 
   const bosCloseTimestamp =
-    m15[sweep.bosIndex].timestamp + CONFIG.M15_SECONDS;
+    m15[sweep.bosIndex].timestamp +
+    CONFIG.M15_SECONDS;
 
   const zone = findFVG(
     m5,
@@ -723,7 +762,9 @@ export function generateSignal(input: {
     Math.abs(entry - midpoint) >
     currentATR * CONFIG.MAX_ENTRY_DISTANCE_ATR
   ) {
-    return wait("LIVE ENTRY PRICE MOVED TOO FAR FROM FVG RETEST");
+    return wait(
+      "LIVE ENTRY PRICE MOVED TOO FAR FROM FVG RETEST"
+    );
   }
 
   if (
@@ -748,8 +789,10 @@ export function generateSignal(input: {
         currentATR * CONFIG.SL_ATR_BUFFER;
 
   if (
-    (sweep.direction === "BUY" && stopLoss >= entry) ||
-    (sweep.direction === "SELL" && stopLoss <= entry)
+    (sweep.direction === "BUY" &&
+      stopLoss >= entry) ||
+    (sweep.direction === "SELL" &&
+      stopLoss <= entry)
   ) {
     return wait("INVALID STRUCTURAL STOP LOSS");
   }
@@ -762,7 +805,9 @@ export function generateSignal(input: {
     riskATR < CONFIG.MIN_RISK_ATR ||
     riskATR > CONFIG.MAX_RISK_ATR
   ) {
-    return wait("STOP LOSS DISTANCE OUTSIDE RISK LIMIT");
+    return wait(
+      "STOP LOSS DISTANCE OUTSIDE RISK LIMIT"
+    );
   }
 
   const takeProfit1 =
@@ -785,7 +830,9 @@ export function generateSignal(input: {
   );
 
   if (score < CONFIG.MIN_SCORE) {
-    return wait(`SETUP QUALITY BELOW MINIMUM (${score}/100)`);
+    return wait(
+      `SETUP QUALITY BELOW MINIMUM (${score}/100)`
+    );
   }
 
   if (
@@ -810,16 +857,16 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 5.0",
-      "H1 REGIME 5.0 - FOUR VOTE DIRECTIONAL VALIDATION",
-      "H1 EARLY TREND QUALITY VALIDATION",
+      "QUANTUM GOLD INTELLIGENCE 5.1",
+      "H1 STRUCTURED REGIME DIRECTION",
+      "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
       "M15 EXTERNAL LIQUIDITY SWEEP",
       "M15 CONFIRMED BREAK OF STRUCTURE",
       "M15 BOS CLOSE TIME VALIDATION",
       "M5 POST-BOS DISPLACEMENT",
       "M5 THREE-CANDLE FAIR VALUE GAP",
-      "M5 EXTENDED FVG RETEST WINDOW",
+      "M5 FVG RETEST AND INVALIDATION CHECK",
       "M5 DIRECTIONAL REJECTION",
       hasBidAsk
         ? "LIVE BID ASK EXECUTION-SIDE ENTRY REFERENCE"
@@ -836,7 +883,7 @@ export function generateSignal(input: {
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 5.0 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 5.1 SETUP CONFIRMED",
     signal
   };
 }
