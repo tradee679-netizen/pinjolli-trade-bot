@@ -1,7 +1,7 @@
 
 interface DedupeRequest {
   fingerprint: string;
-  ttlSeconds: number;
+  ttlSeconds?: number;
 }
 
 interface DedupeResponse {
@@ -24,6 +24,9 @@ export class SignalDedupe {
       );
     }
 
+    const url = new URL(request.url);
+    const action = url.pathname;
+
     let body: DedupeRequest;
 
     try {
@@ -38,20 +41,60 @@ export class SignalDedupe {
     if (
       typeof body.fingerprint !== "string" ||
       body.fingerprint.length < 5 ||
-      body.fingerprint.length > 500 ||
-      !Number.isInteger(body.ttlSeconds) ||
-      body.ttlSeconds < 60 ||
-      body.ttlSeconds > 86400
+      body.fingerprint.length > 500
     ) {
       return Response.json(
-        { error: "INVALID DEDUPE REQUEST" },
+        { error: "INVALID FINGERPRINT" },
+        { status: 400 }
+      );
+    }
+
+    const key = `signal:${body.fingerprint}`;
+
+    if (action === "/release") {
+      const released = await this.state.storage.transaction(
+        async transaction => {
+          const existing = await transaction.get<number>(key);
+
+          if (existing === undefined) {
+            return false;
+          }
+
+          await transaction.delete(key);
+          return true;
+        }
+      );
+
+      return Response.json({
+        released,
+        reason: released
+          ? "SIGNAL RESERVATION RELEASED"
+          : "NO RESERVATION FOUND"
+      });
+    }
+
+    if (action !== "/reserve") {
+      return Response.json(
+        { error: "UNKNOWN ACTION" },
+        { status: 404 }
+      );
+    }
+
+    const ttlSeconds = body.ttlSeconds;
+
+    if (
+      !Number.isInteger(ttlSeconds) ||
+      (ttlSeconds as number) < 60 ||
+      (ttlSeconds as number) > 86400
+    ) {
+      return Response.json(
+        { error: "INVALID TTL" },
         { status: 400 }
       );
     }
 
     const result = await this.state.storage.transaction(
       async transaction => {
-        const key = `signal:${body.fingerprint}`;
         const existing = await transaction.get<number>(key);
         const now = Date.now();
 
@@ -61,7 +104,7 @@ export class SignalDedupe {
 
         await transaction.put(
           key,
-          now + body.ttlSeconds * 1000
+          now + (ttlSeconds as number) * 1000
         );
 
         return true;
