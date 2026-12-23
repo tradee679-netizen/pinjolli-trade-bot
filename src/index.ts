@@ -1,7 +1,6 @@
-
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.6
+ * QUANTUM GOLD - INTELLIGENCE 4.7
  *
  * H1: Trend + market regime
  * M15: Liquidity Sweep + Confirmed BOS
@@ -285,8 +284,8 @@ async function fetchCandles(
 }
 
 /**
- * Fetches both executable-side prices.
- * BUY signals use ASK; SELL signals use BID.
+ * BUY uses ASK.
+ * SELL uses BID.
  */
 async function fetchQuote(env: Env): Promise<Quote> {
   const url =
@@ -456,10 +455,6 @@ async function saveLatestResult(
   );
 }
 
-/**
- * Sends a pending Discord notification.
- * The pending record is deleted only after Discord confirms success.
- */
 async function deliverPendingDiscord(
   env: Env,
   key: string
@@ -520,9 +515,6 @@ async function deliverPendingDiscord(
   }
 }
 
-/**
- * Retries previously failed Discord notifications.
- */
 async function retryPendingDiscord(
   env: Env
 ): Promise<void> {
@@ -581,7 +573,6 @@ async function processEngineResult(
   const dedupeKey = `elite:dedupe:${fingerprint}`;
   const pendingKey = pendingDiscordKey(fingerprint);
 
-  // Block both reserved and already-sent fingerprints.
   const existingDedupe =
     await env.SIGNAL_KV.get(dedupeKey);
 
@@ -622,8 +613,6 @@ async function processEngineResult(
     return;
   }
 
-  // Reserve the fingerprint before saving or sending.
-  // KV is eventually consistent; this is not an atomic lock.
   await env.SIGNAL_KV.put(
     dedupeKey,
     "reserved",
@@ -642,7 +631,6 @@ async function processEngineResult(
     { expirationTtl: CONFIG.PENDING_DISCORD_TTL }
   );
 
-  // No artificial daily signal limit.
   await saveSignal(env, signal);
 
   await saveAnalysis(env, {
@@ -745,7 +733,7 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 4.6",
+      strategy: "QUANTUM GOLD - INTELLIGENCE 4.7",
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
