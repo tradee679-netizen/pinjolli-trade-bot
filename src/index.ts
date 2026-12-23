@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.4
+ * QUANTUM GOLD - INTELLIGENCE 4.6
  *
  * H1: Trend + market regime
  * M15: Liquidity Sweep + Confirmed BOS
@@ -736,7 +736,7 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
-      strategy: "QUANTUM GOLD - INTELLIGENCE 4.4",
+      strategy: "QUANTUM GOLD - INTELLIGENCE 4.6",
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
