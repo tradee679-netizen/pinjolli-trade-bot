@@ -1,17 +1,18 @@
+
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 5.0
+ * QUANTUM GOLD - INTELLIGENCE 5.1
  *
- * H1: Trend + market regime 5.0
+ * H1: Structured Market Regime
  * M15: Liquidity Sweep + Confirmed BOS
  * M5: Displacement + FVG + Retest + Rejection
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
- * NO ARTIFICIAL DAILY SIGNAL LIMIT
- * DUPLICATE PROTECTION ENABLED
- * DISCORD RETRY QUEUE ENABLED
+ * NO DAILY SIGNAL LIMIT
+ * DUPLICATE PROTECTION
+ * DISCORD RETRY QUEUE
  *
  * No guaranteed profits.
  * No automatic trading.
@@ -35,7 +36,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 5.0",
+  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 5.1",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
@@ -108,13 +109,10 @@ function normalizeTime(value: unknown): number {
 
     if (/^\d+(\.\d+)?$/.test(input)) {
       const numeric = Number(input);
-      return Math.floor(
-        numeric > 1e12 ? numeric / 1000 : numeric
-      );
+      return Math.floor(numeric > 1e12 ? numeric / 1000 : numeric);
     }
 
     const parsed = Date.parse(input);
-
     return Number.isFinite(parsed)
       ? Math.floor(parsed / 1000)
       : 0;
@@ -147,12 +145,7 @@ function extractArray(payload: any): any[] {
     if (Array.isArray(candidate)) return candidate;
 
     if (candidate && typeof candidate === "object") {
-      for (const key of [
-        "bars",
-        "candles",
-        "data",
-        "ohlc"
-      ]) {
+      for (const key of ["bars", "candles", "data", "ohlc"]) {
         if (Array.isArray(candidate[key])) {
           return candidate[key];
         }
@@ -305,13 +298,8 @@ async function fetchQuote(env: Env): Promise<Quote> {
 
   const payload: any = await response.json();
 
-  const bid = Number(
-    payload?.bid ?? payload?.data?.bid
-  );
-
-  const ask = Number(
-    payload?.ask ?? payload?.data?.ask
-  );
+  const bid = Number(payload?.bid ?? payload?.data?.bid);
+  const ask = Number(payload?.ask ?? payload?.data?.ask);
 
   if (
     !Number.isFinite(bid) ||
@@ -333,21 +321,15 @@ async function fetchQuote(env: Env): Promise<Quote> {
     throw new Error(`SPREAD TOO HIGH: ${spread}`);
   }
 
-  return {
-    bid,
-    ask,
-    spread
-  };
+  return { bid, ask, spread };
 }
 
 async function saveAnalysis(
   env: Env,
   record: AnalysisRecord
 ): Promise<void> {
-  const key = `elite:analysis:${record.id}`;
-
   await env.SIGNAL_KV.put(
-    key,
+    `elite:analysis:${record.id}`,
     JSON.stringify(record),
     { expirationTtl: CONFIG.SIGNAL_TTL }
   );
@@ -404,11 +386,6 @@ function signalFingerprint(signal: Signal): string {
   ].join(":");
 }
 
-/**
- * Saves the newest version of each unique signal.
- * Old repeated fingerprints are removed from history.
- * This does not change signal generation or trade deduplication.
- */
 async function saveSignal(
   env: Env,
   signal: Signal
@@ -424,10 +401,7 @@ async function saveSignal(
   const seen = new Set<string>();
   const updated: Signal[] = [];
 
-  // Keep the newest signal first.
-  const candidates = [signal, ...existing];
-
-  for (const item of candidates) {
+  for (const item of [signal, ...existing]) {
     if (
       !item ||
       !item.symbol ||
@@ -448,9 +422,7 @@ async function saveSignal(
     seen.add(fingerprint);
     updated.push(item);
 
-    if (updated.length >= CONFIG.HISTORY_LIMIT) {
-      break;
-    }
+    if (updated.length >= CONFIG.HISTORY_LIMIT) break;
   }
 
   await env.SIGNAL_KV.put(
@@ -512,15 +484,11 @@ async function deliverPendingDiscord(
         "Discord delivery failed; will retry:",
         result.message
       );
-
       return false;
     }
 
-    const dedupeKey =
-      `elite:dedupe:${pending.fingerprint}`;
-
     await env.SIGNAL_KV.put(
-      dedupeKey,
+      `elite:dedupe:${pending.fingerprint}`,
       "sent",
       { expirationTtl: CONFIG.DEDUPE_TTL }
     );
@@ -537,7 +505,6 @@ async function deliverPendingDiscord(
       "Discord delivery exception; will retry:",
       error
     );
-
     return false;
   }
 }
@@ -557,10 +524,7 @@ async function retryPendingDiscord(
       await deliverPendingDiscord(env, item.name);
     }
   } catch (error) {
-    console.error(
-      "Discord retry queue error:",
-      error
-    );
+    console.error("Discord retry queue error:", error);
   }
 }
 
@@ -596,12 +560,9 @@ async function processEngineResult(
 
   const signal = result.signal;
   const fingerprint = signalFingerprint(signal);
-
   const dedupeKey = `elite:dedupe:${fingerprint}`;
   const pendingKey = pendingDiscordKey(fingerprint);
 
-  // Check pending delivery first.
-  // A pending signal must not be misreported as a new duplicate.
   const existingPending =
     await env.SIGNAL_KV.get(pendingKey);
 
@@ -613,7 +574,6 @@ async function processEngineResult(
       spread,
       signal
     });
-
     return;
   }
 
@@ -642,6 +602,11 @@ async function processEngineResult(
     return;
   }
 
+  /*
+   * KV is not an atomic lock.
+   * This reservation reduces repeated processing but cannot
+   * guarantee exclusion between simultaneous Worker executions.
+   */
   await env.SIGNAL_KV.put(
     dedupeKey,
     "reserved",
