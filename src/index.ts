@@ -11,7 +11,7 @@
  * TP1: 2.5R | TP2: 4R
  *
  * NO DAILY SIGNAL LIMIT
- * DUPLICATE PROTECTION
+ * ATOMIC DUPLICATE PROTECTION
  * DISCORD RETRY QUEUE
  *
  * No guaranteed profits.
@@ -27,9 +27,12 @@ import {
 
 import { sendDiscordSignal } from "./discord";
 
+export { SignalDedupe } from "./dedupe";
+
 interface Env {
   DISCORD_WEBHOOK_URL?: string;
   SIGNAL_KV: KVNamespace;
+  SIGNAL_DEDUPE: DurableObjectNamespace;
   ADMIN_TOKEN?: string;
   BIQUOTE_BASE_URL?: string;
 }
@@ -528,6 +531,48 @@ async function retryPendingDiscord(
   }
 }
 
+async function reserveSignalFingerprint(
+  env: Env,
+  fingerprint: string
+): Promise<boolean> {
+  const dedupeId = env.SIGNAL_DEDUPE.idFromName(
+    "elitepips-global-signal-dedupe"
+  );
+
+  const dedupeStub = env.SIGNAL_DEDUPE.get(dedupeId);
+
+  const response = await dedupeStub.fetch(
+    "https://dedupe.internal/reserve",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        fingerprint,
+        ttlSeconds: CONFIG.DEDUPE_TTL
+      })
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `DURABLE OBJECT DEDUPE ERROR: ${response.status}`
+    );
+  }
+
+  const reservation = await response.json() as {
+    reserved: boolean;
+    reason: string;
+  };
+
+  if (typeof reservation.reserved !== "boolean") {
+    throw new Error("INVALID DURABLE OBJECT RESPONSE");
+  }
+
+  return reservation.reserved;
+}
+
 async function processEngineResult(
   env: Env,
   result: EngineResult,
@@ -602,11 +647,33 @@ async function processEngineResult(
     return;
   }
 
-  /*
-   * KV is not an atomic lock.
-   * This reservation reduces repeated processing but cannot
-   * guarantee exclusion between simultaneous Worker executions.
-   */
+  const reserved = await reserveSignalFingerprint(
+    env,
+    fingerprint
+  );
+
+  if (!reserved) {
+    await saveAnalysis(env, {
+      id,
+      timestamp,
+      symbol: CONFIG.SYMBOL,
+      status: "WAIT",
+      timeframe: "M5",
+      reason: "DUPLICATE SIGNAL BLOCKED",
+      spread
+    });
+
+    await saveLatestResult(env, {
+      status: "WAIT",
+      reason: "DUPLICATE SIGNAL BLOCKED",
+      timestamp,
+      spread,
+      signal: null
+    });
+
+    return;
+  }
+
   await env.SIGNAL_KV.put(
     dedupeKey,
     "reserved",
@@ -727,6 +794,7 @@ async function handleRequest(
       mode: "MANUAL MT5",
       discord: Boolean(env.DISCORD_WEBHOOK_URL),
       kv: Boolean(env.SIGNAL_KV),
+      durableObjectDedupe: Boolean(env.SIGNAL_DEDUPE),
       strategy: CONFIG.STRATEGY,
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
