@@ -1,8 +1,11 @@
+
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - REGIME ENGINE 4.7
+ * QUANTUM GOLD - H1 REGIME ENGINE 4.8
  *
  * H1: Market regime and directional bias
+ * Strong trend: 4/4 directional votes.
+ * Early trend: minimum 3/4 directional votes.
  * Manual MT5 only. No guaranteed profits.
  */
 
@@ -354,14 +357,38 @@ export function detectMarketRegime(
     );
   }
 
+  const emaBullish = fast > slow;
+  const emaBearish = fast < slow;
+  const priceBullish = last.close > fast;
+  const priceBearish = last.close < fast;
+  const diBullish = directional.plusDI > directional.minusDI;
+  const diBearish = directional.minusDI > directional.plusDI;
+  const slopeBullish = slope > 0;
+  const slopeBearish = slope < 0;
+
+  const bullishVotes = [
+    emaBullish,
+    priceBullish,
+    diBullish,
+    slopeBullish
+  ].filter(Boolean).length;
+
+  const bearishVotes = [
+    emaBearish,
+    priceBearish,
+    diBearish,
+    slopeBearish
+  ].filter(Boolean).length;
+
   const diagnostic = [
     `ADX=${directional.adx.toFixed(2)}`,
     `EFF20=${eff20.toFixed(3)}`,
     `EFF10=${eff10.toFixed(3)}`,
     `SLOPE=${slope.toFixed(4)}%`,
-    `EMA20/50=${fast > slow ? "BULLISH" : fast < slow ? "BEARISH" : "FLAT"}`,
-    `PRICE=${last.close > fast ? "ABOVE_EMA20" : "BELOW_EMA20"}`,
+    `EMA20/50=${emaBullish ? "BULLISH" : emaBearish ? "BEARISH" : "FLAT"}`,
+    `PRICE=${priceBullish ? "ABOVE_EMA20" : "BELOW_EMA20"}`,
     `DI=+${directional.plusDI.toFixed(2)}/-${directional.minusDI.toFixed(2)}`,
+    `H1_VOTES=BUY:${bullishVotes}/4 SELL:${bearishVotes}/4`,
     `ATR%=${atrPercent.toFixed(3)}`
   ].join(" | ");
 
@@ -373,19 +400,10 @@ export function detectMarketRegime(
     );
   }
 
-  const bullish =
-    fast > slow &&
-    last.close > fast &&
-    directional.plusDI > directional.minusDI &&
-    slope > 0;
-
-  const bearish =
-    fast < slow &&
-    last.close < fast &&
-    directional.minusDI > directional.plusDI &&
-    slope < 0;
-
-  const aligned = bullish || bearish;
+  // Strong H1 trend requires all four direction checks.
+  const strongBullish = bullishVotes === 4;
+  const strongBearish = bearishVotes === 4;
+  const aligned = strongBullish || strongBearish;
 
   const strong =
     directional.adx >= CFG.STRONG_ADX &&
@@ -398,7 +416,7 @@ export function detectMarketRegime(
       "TREND",
       confidence(directional.adx, eff20, slope, true, true),
       true,
-      bullish
+      strongBullish
         ? "CONFIRMED BULLISH H1 TREND"
         : "CONFIRMED BEARISH H1 TREND",
       metrics
@@ -407,15 +425,20 @@ export function detectMarketRegime(
 
   const diGap = Math.abs(directional.plusDI - directional.minusDI);
 
-  const early =
+  // Early H1 trend accepts 3/4 votes, never 2/4.
+  const earlyBullish = bullishVotes >= 3;
+  const earlyBearish = bearishVotes >= 3;
+
+  const earlyQuality =
     directional.adx >= CFG.EARLY_ADX &&
     eff20 >= CFG.EARLY_EFFICIENCY &&
     eff10 >= CFG.EARLY_SHORT_EFFICIENCY &&
     Math.abs(slope) >= CFG.EARLY_SLOPE &&
-    diGap >= CFG.EARLY_DI_GAP &&
-    aligned;
+    diGap >= CFG.EARLY_DI_GAP;
 
-  if (early) {
+  if (earlyQuality && (earlyBullish || earlyBearish)) {
+    const isBullish = earlyBullish;
+
     return makeResult(
       "TREND",
       confidence(
@@ -426,9 +449,9 @@ export function detectMarketRegime(
         false
       ),
       true,
-      bullish
-        ? "EARLY BULLISH DIRECTION - M15/M5 CONFIRMATION REQUIRED"
-        : "EARLY BEARISH DIRECTION - M15/M5 CONFIRMATION REQUIRED",
+      isBullish
+        ? `EARLY BULLISH H1 BIAS (${bullishVotes}/4 VOTES) - M15/M5 CONFIRMATION REQUIRED`
+        : `EARLY BEARISH H1 BIAS (${bearishVotes}/4 VOTES) - M15/M5 CONFIRMATION REQUIRED`,
       metrics
     );
   }
