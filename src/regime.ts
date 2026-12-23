@@ -1,11 +1,13 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - H1 REGIME ENGINE 5.0
+ * QUANTUM GOLD - H1 REGIME ENGINE 5.1
  *
  * H1: Market regime and directional bias
  * Strong trend: 4/4 directional votes.
  * Early trend: 3/4 or 4/4 with quality filters.
+ *
+ * Direction is returned as structured data.
  * Manual MT5 only. No guaranteed profits.
  */
 
@@ -23,6 +25,8 @@ export type MarketRegime =
   | "HIGH_VOLATILITY"
   | "UNCLEAR";
 
+export type RegimeDirection = "BUY" | "SELL";
+
 export interface RegimeMetrics {
   adx: number;
   atr: number;
@@ -37,6 +41,7 @@ export interface RegimeMetrics {
 export interface RegimeResult {
   regime: MarketRegime;
   type: MarketRegime;
+  direction: RegimeDirection | null;
   confidence: number;
   allowTrading: boolean;
   reason: string;
@@ -70,7 +75,7 @@ const CFG = {
   RANGE_LOOKBACK: 20
 };
 
-const valid = (n: number) => Number.isFinite(n);
+const valid = (n: number): boolean => Number.isFinite(n);
 
 function emptyMetrics(): RegimeMetrics {
   return {
@@ -90,12 +95,17 @@ function makeResult(
   confidence: number,
   allowTrading: boolean,
   reason: string,
-  metrics: RegimeMetrics
+  metrics: RegimeMetrics,
+  direction: RegimeDirection | null = null
 ): RegimeResult {
   return {
     regime,
     type: regime,
-    confidence: Math.max(0, Math.min(100, Math.round(confidence))),
+    direction: allowTrading ? direction : null,
+    confidence: Math.max(
+      0,
+      Math.min(100, Math.round(confidence))
+    ),
     allowTrading,
     reason,
     metrics
@@ -117,7 +127,9 @@ function clean(input: RegimeCandle[]): RegimeCandle[] {
       c.high < Math.max(c.open, c.close) ||
       c.low > Math.min(c.open, c.close) ||
       c.high < c.low
-    ) continue;
+    ) {
+      continue;
+    }
 
     const timestamp = c.timestamp > 1e12
       ? Math.floor(c.timestamp / 1000)
@@ -141,13 +153,18 @@ function ema(values: number[], period: number): number {
     .reduce((a, b) => a + b, 0) / period;
 
   for (let i = period; i < values.length; i++) {
-    value = values[i] * multiplier + value * (1 - multiplier);
+    value =
+      values[i] * multiplier +
+      value * (1 - multiplier);
   }
 
   return value;
 }
 
-function atr(candles: RegimeCandle[], period: number): number {
+function atr(
+  candles: RegimeCandle[],
+  period: number
+): number {
   if (candles.length < period + 1) return NaN;
 
   const tr: number[] = [];
@@ -163,19 +180,28 @@ function atr(candles: RegimeCandle[], period: number): number {
     ));
   }
 
-  let value = tr.slice(0, period)
+  let value = tr
+    .slice(0, period)
     .reduce((a, b) => a + b, 0) / period;
 
   for (let i = period; i < tr.length; i++) {
-    value = (value * (period - 1) + tr[i]) / period;
+    value =
+      (value * (period - 1) + tr[i]) / period;
   }
 
   return value;
 }
 
-function adx(candles: RegimeCandle[], period: number) {
+function adx(
+  candles: RegimeCandle[],
+  period: number
+) {
   if (candles.length < period * 2 + 2) {
-    return { adx: NaN, plusDI: NaN, minusDI: NaN };
+    return {
+      adx: NaN,
+      plusDI: NaN,
+      minusDI: NaN
+    };
   }
 
   const tr: number[] = [];
@@ -199,79 +225,131 @@ function adx(candles: RegimeCandle[], period: number) {
     minus.push(down > up && down > 0 ? down : 0);
   }
 
-  let smoothTR = tr.slice(0, period).reduce((a, b) => a + b, 0);
-  let smoothPlus = plus.slice(0, period).reduce((a, b) => a + b, 0);
-  let smoothMinus = minus.slice(0, period).reduce((a, b) => a + b, 0);
+  let smoothTR = tr
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0);
+
+  let smoothPlus = plus
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0);
+
+  let smoothMinus = minus
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0);
 
   const dx: number[] = [];
 
-  const getDX = () => {
+  const getDX = (): number => {
     if (smoothTR <= 0) return 0;
 
     const p = 100 * smoothPlus / smoothTR;
     const m = 100 * smoothMinus / smoothTR;
 
-    return p + m <= 0 ? 0 : 100 * Math.abs(p - m) / (p + m);
+    return p + m <= 0
+      ? 0
+      : 100 * Math.abs(p - m) / (p + m);
   };
 
   dx.push(getDX());
 
   for (let i = period; i < tr.length; i++) {
-    smoothTR = smoothTR - smoothTR / period + tr[i];
-    smoothPlus = smoothPlus - smoothPlus / period + plus[i];
-    smoothMinus = smoothMinus - smoothMinus / period + minus[i];
+    smoothTR =
+      smoothTR - smoothTR / period + tr[i];
+
+    smoothPlus =
+      smoothPlus - smoothPlus / period + plus[i];
+
+    smoothMinus =
+      smoothMinus - smoothMinus / period + minus[i];
+
     dx.push(getDX());
   }
 
   if (dx.length < period) {
-    return { adx: NaN, plusDI: NaN, minusDI: NaN };
+    return {
+      adx: NaN,
+      plusDI: NaN,
+      minusDI: NaN
+    };
   }
 
-  let value = dx.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  let value = dx
+    .slice(0, period)
+    .reduce((a, b) => a + b, 0) / period;
 
   for (let i = period; i < dx.length; i++) {
-    value = (value * (period - 1) + dx[i]) / period;
+    value =
+      (value * (period - 1) + dx[i]) / period;
   }
 
   return {
     adx: value,
-    plusDI: smoothTR > 0 ? 100 * smoothPlus / smoothTR : 0,
-    minusDI: smoothTR > 0 ? 100 * smoothMinus / smoothTR : 0
+    plusDI: smoothTR > 0
+      ? 100 * smoothPlus / smoothTR
+      : 0,
+    minusDI: smoothTR > 0
+      ? 100 * smoothMinus / smoothTR
+      : 0
   };
 }
 
-function efficiency(candles: RegimeCandle[], period: number): number {
+function efficiency(
+  candles: RegimeCandle[],
+  period: number
+): number {
   if (candles.length < period + 1) return 0;
 
   const recent = candles.slice(-(period + 1));
+
   const net = Math.abs(
-    recent[recent.length - 1].close - recent[0].close
+    recent[recent.length - 1].close -
+    recent[0].close
   );
 
   let movement = 0;
 
   for (let i = 1; i < recent.length; i++) {
-    movement += Math.abs(recent[i].close - recent[i - 1].close);
+    movement += Math.abs(
+      recent[i].close - recent[i - 1].close
+    );
   }
 
-  return movement > 0 ? Math.min(1, net / movement) : 0;
+  return movement > 0
+    ? Math.min(1, net / movement)
+    : 0;
 }
 
-function slopePercent(candles: RegimeCandle[]): number {
+function slopePercent(
+  candles: RegimeCandle[]
+): number {
   const closes = candles.map(c => c.close);
   const lookback = CFG.SLOPE_LOOKBACK;
 
-  if (closes.length < CFG.EMA_FAST + lookback + 1) return 0;
+  if (
+    closes.length <
+    CFG.EMA_FAST + lookback + 1
+  ) {
+    return 0;
+  }
 
   const current = ema(closes, CFG.EMA_FAST);
-  const previous = ema(closes.slice(0, -lookback), CFG.EMA_FAST);
+  const previous = ema(
+    closes.slice(0, -lookback),
+    CFG.EMA_FAST
+  );
 
-  if (!valid(current) || !valid(previous) || previous === 0) return 0;
+  if (
+    !valid(current) ||
+    !valid(previous) ||
+    previous === 0
+  ) {
+    return 0;
+  }
 
   return ((current - previous) / previous) * 100;
 }
 
-function confidence(
+function calculateConfidence(
   adxValue: number,
   efficiencyValue: number,
   slope: number,
@@ -281,9 +359,18 @@ function confidence(
   return Math.min(
     100,
     30 +
-    Math.min(100, Math.max(0, (adxValue - 12) * 5)) * 0.25 +
-    Math.min(100, efficiencyValue * 250) * 0.30 +
-    Math.min(100, Math.abs(slope) * 4000) * 0.20 +
+    Math.min(
+      100,
+      Math.max(0, (adxValue - 12) * 5)
+    ) * 0.25 +
+    Math.min(
+      100,
+      efficiencyValue * 250
+    ) * 0.30 +
+    Math.min(
+      100,
+      Math.abs(slope) * 4000
+    ) * 0.20 +
     (aligned ? 15 : 0) +
     (strong ? 10 : 0)
   );
@@ -296,7 +383,9 @@ export function detectMarketRegime(
 
   if (candles.length < CFG.MIN_CANDLES) {
     return makeResult(
-      "UNCLEAR", 0, false,
+      "UNCLEAR",
+      0,
+      false,
       `INSUFFICIENT CANDLE DATA | RECEIVED=${candles.length}`,
       emptyMetrics()
     );
@@ -315,12 +404,16 @@ export function detectMarketRegime(
   const fast = ema(closes, CFG.EMA_FAST);
   const slow = ema(closes, CFG.EMA_SLOW);
 
-  const atrPercent = currentATR / last.close * 100;
+  const atrPercent =
+    currentATR / last.close * 100;
 
   const recent = candles.slice(-CFG.RANGE_LOOKBACK);
+
   const rangePercent = (
-    (Math.max(...recent.map(c => c.high)) -
-    Math.min(...recent.map(c => c.low))) / last.close
+    (
+      Math.max(...recent.map(c => c.high)) -
+      Math.min(...recent.map(c => c.low))
+    ) / last.close
   ) * 100;
 
   const metrics: RegimeMetrics = {
@@ -344,12 +437,19 @@ export function detectMarketRegime(
     slope,
     fast,
     slow,
-    atrPercent
+    atrPercent,
+    rangePercent
   ].every(valid);
 
-  if (!allValid || currentATR <= 0 || last.close <= 0) {
+  if (
+    !allValid ||
+    currentATR <= 0 ||
+    last.close <= 0
+  ) {
     return makeResult(
-      "UNCLEAR", 0, false,
+      "UNCLEAR",
+      0,
+      false,
       "INDICATOR CALCULATION INVALID",
       metrics
     );
@@ -357,10 +457,16 @@ export function detectMarketRegime(
 
   const emaBullish = fast > slow;
   const emaBearish = fast < slow;
+
   const priceBullish = last.close > fast;
   const priceBearish = last.close < fast;
-  const diBullish = directional.plusDI > directional.minusDI;
-  const diBearish = directional.minusDI > directional.plusDI;
+
+  const diBullish =
+    directional.plusDI > directional.minusDI;
+
+  const diBearish =
+    directional.minusDI > directional.plusDI;
+
   const slopeBullish = slope > 0;
   const slopeBearish = slope < 0;
 
@@ -383,16 +489,29 @@ export function detectMarketRegime(
     `EFF20=${eff20.toFixed(3)}`,
     `EFF10=${eff10.toFixed(3)}`,
     `SLOPE=${slope.toFixed(4)}%`,
-    `EMA20/50=${emaBullish ? "BULLISH" : emaBearish ? "BEARISH" : "FLAT"}`,
-    `PRICE=${priceBullish ? "ABOVE_EMA20" : "BELOW_EMA20"}`,
+    `EMA20/50=${emaBullish
+      ? "BULLISH"
+      : emaBearish
+        ? "BEARISH"
+        : "FLAT"}`,
+    `PRICE=${priceBullish
+      ? "ABOVE_EMA20"
+      : priceBearish
+        ? "BELOW_EMA20"
+        : "AT_EMA20"}`,
     `DI=+${directional.plusDI.toFixed(2)}/-${directional.minusDI.toFixed(2)}`,
     `H1_VOTES=BUY:${bullishVotes}/4 SELL:${bearishVotes}/4`,
     `ATR%=${atrPercent.toFixed(3)}`
   ].join(" | ");
 
-  if (atrPercent >= CFG.HIGH_VOLATILITY_ATR_PERCENT) {
+  if (
+    atrPercent >=
+    CFG.HIGH_VOLATILITY_ATR_PERCENT
+  ) {
     return makeResult(
-      "HIGH_VOLATILITY", 0, false,
+      "HIGH_VOLATILITY",
+      0,
+      false,
       `HIGH VOLATILITY - CAPITAL PROTECTION | ${diagnostic}`,
       metrics
     );
@@ -409,27 +528,36 @@ export function detectMarketRegime(
     aligned;
 
   if (strong) {
+    const direction: RegimeDirection =
+      strongBullish ? "BUY" : "SELL";
+
     return makeResult(
       "TREND",
-      confidence(directional.adx, eff20, slope, true, true),
+      calculateConfidence(
+        directional.adx,
+        eff20,
+        slope,
+        true,
+        true
+      ),
       true,
-      strongBullish
+      direction === "BUY"
         ? "CONFIRMED BULLISH H1 TREND"
         : "CONFIRMED BEARISH H1 TREND",
-      metrics
+      metrics,
+      direction
     );
   }
 
-  const diGap = Math.abs(directional.plusDI - directional.minusDI);
+  const diGap = Math.abs(
+    directional.plusDI - directional.minusDI
+  );
 
   const earlyBullish = bullishVotes >= 3;
   const earlyBearish = bearishVotes >= 3;
 
-  // 4/4 votes: one efficiency measurement may confirm early quality.
-  // 3/4 votes: both efficiency measurements must pass.
-  const fullAlignment = earlyBullish
-    ? bullishVotes === 4
-    : earlyBearish && bearishVotes === 4;
+  const fullAlignment =
+    bullishVotes === 4 || bearishVotes === 4;
 
   const efficiencyConfirmed = fullAlignment
     ? (
@@ -447,12 +575,20 @@ export function detectMarketRegime(
     Math.abs(slope) >= CFG.EARLY_SLOPE &&
     diGap >= CFG.EARLY_DI_GAP;
 
-  if (earlyQuality && (earlyBullish || earlyBearish)) {
-    const isBullish = earlyBullish;
+  if (
+    earlyQuality &&
+    (earlyBullish !== earlyBearish)
+  ) {
+    const direction: RegimeDirection =
+      earlyBullish ? "BUY" : "SELL";
+
+    const votes = earlyBullish
+      ? bullishVotes
+      : bearishVotes;
 
     return makeResult(
       "TREND",
-      confidence(
+      calculateConfidence(
         directional.adx,
         Math.max(eff20, eff10),
         slope,
@@ -460,10 +596,11 @@ export function detectMarketRegime(
         false
       ),
       true,
-      isBullish
-        ? `EARLY BULLISH H1 BIAS (${bullishVotes}/4 VOTES) - M15/M5 CONFIRMATION REQUIRED`
-        : `EARLY BEARISH H1 BIAS (${bearishVotes}/4 VOTES) - M15/M5 CONFIRMATION REQUIRED`,
-      metrics
+      direction === "BUY"
+        ? `EARLY BULLISH H1 BIAS (${votes}/4 VOTES) - M15/M5 CONFIRMATION REQUIRED`
+        : `EARLY BEARISH H1 BIAS (${votes}/4 VOTES) - M15/M5 CONFIRMATION REQUIRED`,
+      metrics,
+      direction
     );
   }
 
@@ -473,14 +610,18 @@ export function detectMarketRegime(
     Math.abs(slope) <= CFG.RANGE_SLOPE
   ) {
     return makeResult(
-      "RANGE", 0, false,
+      "RANGE",
+      0,
+      false,
       `RANGE MARKET - TRADING BLOCKED | ${diagnostic}`,
       metrics
     );
   }
 
   return makeResult(
-    "UNCLEAR", 0, false,
+    "UNCLEAR",
+    0,
+    false,
     `MARKET STRUCTURE UNCLEAR - WAIT FOR CONFIRMATION | ${diagnostic}`,
     metrics
   );
