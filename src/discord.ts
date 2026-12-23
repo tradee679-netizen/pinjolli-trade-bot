@@ -1,8 +1,12 @@
 
 /**
  * ELITEPIPS PRO
- * DISCORD NOTIFICATION SYSTEM
+ * DISCORD NOTIFICATION SYSTEM 5.0
  * Cloudflare Workers
+ *
+ * Validates signal prices before publication.
+ * Manual MT5 only.
+ * No automatic trading.
  */
 
 import type { Signal } from "./engine";
@@ -23,11 +27,127 @@ function validWebhook(url: string): boolean {
     return (
       parsed.protocol === "https:" &&
       parsed.hostname === "discord.com" &&
-      parsed.pathname.startsWith("/api/webhooks/")
+      /^\/api\/webhooks\/\d+\/[^/]+\/?$/.test(parsed.pathname)
     );
   } catch {
     return false;
   }
+}
+
+function validateSignal(signal: Signal): string | null {
+  if (!signal || typeof signal !== "object") {
+    return "SIGNAL OBJECT MISSING";
+  }
+
+  if (
+    signal.bot !== "ELITEPIPS PRO" ||
+    signal.symbol !== "XAUUSD" ||
+    signal.timeframe !== "M5"
+  ) {
+    return "INVALID SIGNAL IDENTITY";
+  }
+
+  if (
+    signal.direction !== "BUY" &&
+    signal.direction !== "SELL"
+  ) {
+    return "INVALID SIGNAL DIRECTION";
+  }
+
+  const prices = [
+    signal.entry,
+    signal.stopLoss,
+    signal.takeProfit1,
+    signal.takeProfit2,
+    signal.riskReward,
+    signal.score,
+    signal.createdAt
+  ];
+
+  if (!prices.every(Number.isFinite)) {
+    return "NON-FINITE SIGNAL VALUES";
+  }
+
+  if (
+    signal.entry <= 0 ||
+    signal.stopLoss <= 0 ||
+    signal.takeProfit1 <= 0 ||
+    signal.takeProfit2 <= 0
+  ) {
+    return "SIGNAL PRICE MUST BE POSITIVE";
+  }
+
+  if (
+    signal.score < 0 ||
+    signal.score > 100
+  ) {
+    return "SIGNAL SCORE OUT OF RANGE";
+  }
+
+  if (
+    signal.riskReward <= 0 ||
+    signal.riskReward > 10
+  ) {
+    return "INVALID RISK REWARD";
+  }
+
+  if (
+    signal.createdAt <= 0 ||
+    !Number.isFinite(
+      new Date(signal.createdAt * 1000).getTime()
+    )
+  ) {
+    return "INVALID SIGNAL TIMESTAMP";
+  }
+
+  if (
+    !Array.isArray(signal.strategy) ||
+    signal.strategy.length === 0 ||
+    !signal.strategy.every(
+      item => typeof item === "string" && item.trim().length > 0
+    )
+  ) {
+    return "INVALID STRATEGY INFORMATION";
+  }
+
+  if (signal.direction === "BUY") {
+    if (
+      signal.stopLoss >= signal.entry ||
+      signal.takeProfit1 <= signal.entry ||
+      signal.takeProfit2 <= signal.takeProfit1
+    ) {
+      return "BUY PRICE STRUCTURE INVALID";
+    }
+  }
+
+  if (signal.direction === "SELL") {
+    if (
+      signal.stopLoss <= signal.entry ||
+      signal.takeProfit1 >= signal.entry ||
+      signal.takeProfit2 >= signal.takeProfit1
+    ) {
+      return "SELL PRICE STRUCTURE INVALID";
+    }
+  }
+
+  const actualRisk = Math.abs(
+    signal.entry - signal.stopLoss
+  );
+
+  const actualReward = Math.abs(
+    signal.takeProfit2 - signal.entry
+  );
+
+  const actualRR = actualReward / actualRisk;
+
+  if (
+    !Number.isFinite(actualRR) ||
+    Math.abs(actualRR - signal.riskReward) > 0.15
+  ) {
+    return "RISK REWARD DOES NOT MATCH PRICE LEVELS";
+  }
+
+  return null;
 }
 
 function formatSignal(signal: Signal) {
@@ -35,11 +155,18 @@ function formatSignal(signal: Signal) {
 
   const color = isBuy ? 0x16a34a : 0xdc2626;
 
+  const strategyText = signal.strategy
+    .map(item => `• ${item}`)
+    .join("\n")
+    .slice(0, 1000);
+
   const embed = {
-    title: "🥇 ELITEPIPS — GOLD SIGNAL",
+    title: "🥇 ELITEPIPS — GOLD SIGNAL 5.0",
+
     description: [
       `📊 **INSTRUMENT:** ${signal.symbol}`,
-      `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`
+      `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`,
+      "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.0"
     ].join("\n"),
 
     color,
@@ -77,7 +204,7 @@ function formatSignal(signal: Signal) {
       },
       {
         name: "🧠 ANALYSIS",
-        value: signal.strategy.map(x => `• ${x}`).join("\n").slice(0, 1000),
+        value: strategyText,
         inline: false
       },
       {
@@ -86,17 +213,19 @@ function formatSignal(signal: Signal) {
         inline: true
       },
       {
-        name: "📌 TRADE STATUS",
-        value: "`READY — MANUAL MT5 EXECUTION`",
+        name: "📌 EXECUTION",
+        value: "`MANUAL MT5 ONLY`",
         inline: true
       }
     ],
 
     footer: {
-      text: "ELITEPIPS PRO • ULTRA SELECTIVE ENGINE"
+      text: "ELITEPIPS PRO • QUANTUM GOLD 5.0 • NO AUTO TRADING"
     },
 
-    timestamp: new Date(signal.createdAt * 1000).toISOString()
+    timestamp: new Date(
+      signal.createdAt * 1000
+    ).toISOString()
   };
 
   return {
@@ -112,7 +241,6 @@ export async function sendDiscordSignal(
   config: DiscordConfig,
   signal: Signal
 ): Promise<DiscordResult> {
-
   if (!config.DISCORD_WEBHOOK_URL) {
     return {
       success: false,
@@ -127,28 +255,12 @@ export async function sendDiscordSignal(
     };
   }
 
-  if (
-    !Number.isFinite(signal.entry) ||
-    !Number.isFinite(signal.stopLoss) ||
-    !Number.isFinite(signal.takeProfit1) ||
-    !Number.isFinite(signal.takeProfit2) ||
-    !Number.isFinite(signal.score) ||
-    signal.score < 0 ||
-    signal.score > 100
-  ) {
-    return {
-      success: false,
-      message: "INVALID SIGNAL DATA"
-    };
-  }
+  const validationError = validateSignal(signal);
 
-  if (
-    signal.direction !== "BUY" &&
-    signal.direction !== "SELL"
-  ) {
+  if (validationError) {
     return {
       success: false,
-      message: "INVALID SIGNAL DIRECTION"
+      message: validationError
     };
   }
 
@@ -160,7 +272,8 @@ export async function sendDiscordSignal(
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify(formatSignal(signal))
+        body: JSON.stringify(formatSignal(signal)),
+        signal: AbortSignal.timeout(10000)
       }
     );
 
@@ -169,19 +282,22 @@ export async function sendDiscordSignal(
 
       return {
         success: false,
-        message: `DISCORD ERROR ${response.status}: ${error.slice(0, 300)}`
+        message:
+          `DISCORD ERROR ${response.status}: ${error.slice(0, 300)}`
       };
     }
 
     return {
       success: true,
-      message: "ELITEPIPS SIGNAL SENT SUCCESSFULLY"
+      message: "ELITEPIPS 5.0 SIGNAL SENT SUCCESSFULLY"
     };
-
-  } catch {
+  } catch (error) {
     return {
       success: false,
-      message: "DISCORD CONNECTION FAILED"
+      message:
+        error instanceof Error
+          ? `DISCORD CONNECTION FAILED: ${error.message}`
+          : "DISCORD CONNECTION FAILED"
     };
   }
 }
