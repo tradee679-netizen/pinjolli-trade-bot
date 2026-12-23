@@ -1,15 +1,16 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.8
+ * QUANTUM GOLD - INTELLIGENCE 5.0
  *
- * H1: Direction + market regime 4.8
+ * H1: Direction + market regime 5.0
  * M15: Liquidity sweep + confirmed BOS
  * M5: Displacement + FVG + retest + rejection
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
+ * No daily signal limit.
  * No guaranteed profits.
  * No automatic trading.
  */
@@ -81,7 +82,6 @@ const CONFIG = {
   EMA_MIDDLE: 50,
   ATR_PERIOD: 14,
 
-  // Must match regime.ts EARLY_ADX: 12.5
   MIN_H1_ADX: 12.5,
   MIN_REGIME_CONFIDENCE: 50,
 
@@ -245,42 +245,6 @@ function checkFreshness(
   return null;
 }
 
-function getH1Direction(candles: Candle[]): Direction | null {
-  const closes = candles.map(c => c.close);
-
-  const fast = ema(closes, CONFIG.EMA_FAST);
-  const middle = ema(closes, CONFIG.EMA_MIDDLE);
-  const previousFast = ema(
-    closes.slice(0, -5),
-    CONFIG.EMA_FAST
-  );
-
-  const last = candles[candles.length - 1];
-
-  if (
-    !valid(fast) ||
-    !valid(middle) ||
-    !valid(previousFast)
-  ) return null;
-
-  const slope = fast - previousFast;
-
-  if (fast > middle && last.close > fast && slope > 0) {
-    return "BUY";
-  }
-
-  if (fast < middle && last.close < fast && slope < 0) {
-    return "SELL";
-  }
-
-  return null;
-}
-
-/**
- * H1 4.8 already validates the directional votes.
- * Use its approved bullish/bearish regime instead of
- * rejecting a valid 3/4 early trend with a second strict filter.
- */
 function getApprovedRegimeDirection(
   reason: string
 ): Direction | null {
@@ -702,13 +666,8 @@ export function generateSignal(input: {
     return wait("H1 TREND STRENGTH TOO WEAK");
   }
 
-  // H1 4.8 directional decision.
-  // Early 3/4 vote bias is accepted only when H1 regime approves it.
-  const approvedDirection =
-    getApprovedRegimeDirection(regime.reason);
-
   const h1Direction =
-    approvedDirection ?? getH1Direction(h1);
+    getApprovedRegimeDirection(regime.reason);
 
   if (!h1Direction) {
     return wait("H1 DIRECTION NOT CLEAR");
@@ -748,8 +707,6 @@ export function generateSignal(input: {
 
   const latestM5 = m5[m5.length - 1];
 
-  // BUY enters at ASK; SELL enters at BID.
-  // Close fallback is retained for backward compatibility.
   const entry = hasBidAsk
     ? sweep.direction === "BUY"
       ? input.ask!
@@ -853,9 +810,9 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 4.8",
-      "H1 REGIME 4.8 - FOUR VOTE DIRECTIONAL VALIDATION",
-      "H1 EARLY TREND 3/4 VOTE APPROVAL",
+      "QUANTUM GOLD INTELLIGENCE 5.0",
+      "H1 REGIME 5.0 - FOUR VOTE DIRECTIONAL VALIDATION",
+      "H1 EARLY TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
       "M15 EXTERNAL LIQUIDITY SWEEP",
       "M15 CONFIRMED BREAK OF STRUCTURE",
@@ -879,7 +836,7 @@ export function generateSignal(input: {
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 4.8 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 5.0 SETUP CONFIRMED",
     signal
   };
 }
