@@ -1,11 +1,10 @@
-
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 4.6
+ * QUANTUM GOLD - INTELLIGENCE 4.7
  *
- * H1: Trend + market regime
+ * H1: Direction + market regime
  * M15: Liquidity sweep + confirmed BOS
- * M5: Displacement + FVG + recent retest
+ * M5: Displacement + FVG + retest + rejection
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
@@ -72,11 +71,6 @@ interface FVGSetup {
   rejectionStrength: number;
 }
 
-interface Quote {
-  bid?: number;
-  ask?: number;
-}
-
 const CONFIG = {
   MIN_H1_CANDLES: 120,
   MIN_M15_CANDLES: 120,
@@ -86,9 +80,6 @@ const CONFIG = {
   EMA_MIDDLE: 50,
   ATR_PERIOD: 14,
 
-  // Synced with regime engine 4.6.
-  // Lower ADX is allowed only when regime alignment,
-  // M15 structure and M5 confirmation are present.
   MIN_H1_ADX: 14,
   MIN_REGIME_CONFIDENCE: 50,
 
@@ -101,19 +92,22 @@ const CONFIG = {
 
   M15_SECONDS: 900,
 
-  SWEEP_LOOKBACK: 16,
+  // M15 liquidity structure.
+  SWEEP_LOOKBACK: 20,
   STRUCTURE_LOOKBACK: 8,
-  MAX_BOS_DELAY: 7,
-  MAX_SWEEP_AGE: 12,
+  MAX_BOS_DELAY: 8,
+  MAX_SWEEP_AGE: 16,
 
-  MIN_DISPLACEMENT_ATR: 0.60,
+  // M5 displacement and FVG.
+  MIN_DISPLACEMENT_ATR: 0.55,
   MIN_BODY_RATIO: 0.65,
 
-  FVG_LOOKBACK: 12,
+  FVG_LOOKBACK: 16,
   MIN_FVG_ATR: 0.08,
 
-  MAX_ENTRY_DISTANCE_ATR: 0.30,
-  MAX_RETEST_AGE: 2,
+  // More room for a valid retest to form.
+  MAX_ENTRY_DISTANCE_ATR: 0.45,
+  MAX_RETEST_AGE: 4,
 
   SL_ATR_BUFFER: 0.15,
   MIN_RISK_ATR: 0.50,
@@ -528,6 +522,7 @@ function calculateScore(
   spread: number
 ): number {
   const displacement = m5[zone.displacementIndex];
+
   const body = Math.abs(
     displacement.close - displacement.open
   );
@@ -567,7 +562,8 @@ function calculateScore(
     Math.max(0, zone.rejectionStrength * 12)
   );
 
-  const freshnessPoints = retestAge === 0 ? 8 : 5;
+  const freshnessPoints = retestAge === 0 ? 8 :
+    retestAge <= 2 ? 6 : 4;
 
   const spreadPoints =
     spread <= 0.25 ? 6 :
@@ -646,7 +642,7 @@ export function generateSignal(input: {
       return wait("INVALID BID/ASK QUOTE");
     }
 
-    const quoteSpread = (input.ask! - input.bid!);
+    const quoteSpread = input.ask! - input.bid!;
 
     if (
       Math.abs(quoteSpread - input.spread) > 0.02
@@ -714,14 +710,14 @@ export function generateSignal(input: {
 
   if (!zone) {
     return wait(
-      "WAITING FOR RECENT POST-BOS M5 DISPLACEMENT + FVG RETEST"
+      "WAITING FOR POST-BOS M5 DISPLACEMENT + VALID FVG RETEST"
     );
   }
 
   const latestM5 = m5[m5.length - 1];
 
   // BUY enters at ASK; SELL enters at BID.
-  // Backward-compatible close fallback if quote is unavailable.
+  // Close fallback is retained for backward compatibility.
   const entry = hasBidAsk
     ? sweep.direction === "BUY"
       ? input.ask!
@@ -825,16 +821,16 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 4.6",
-      "H1 EMA20 EMA50 DIRECTIONAL ALIGNMENT",
+      "QUANTUM GOLD INTELLIGENCE 4.7",
       "H1 MARKET REGIME VALIDATION",
+      "H1 EMA20 EMA50 DIRECTIONAL ALIGNMENT",
       "H1 ADX STRENGTH VALIDATION",
       "M15 EXTERNAL LIQUIDITY SWEEP",
       "M15 CONFIRMED BREAK OF STRUCTURE",
       "M15 BOS CLOSE TIME VALIDATION",
       "M5 POST-BOS DISPLACEMENT",
       "M5 THREE-CANDLE FAIR VALUE GAP",
-      "M5 RECENT FVG RETEST VALIDATION",
+      "M5 EXTENDED FVG RETEST WINDOW",
       "M5 DIRECTIONAL REJECTION",
       hasBidAsk
         ? "LIVE BID ASK EXECUTION-SIDE ENTRY REFERENCE"
@@ -851,7 +847,7 @@ export function generateSignal(input: {
 
   return {
     status: "SIGNAL",
-    reason: "QUANTUM GOLD 4.6 SETUP CONFIRMED",
+    reason: "QUANTUM GOLD 4.7 SETUP CONFIRMED",
     signal
   };
 }
