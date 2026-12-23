@@ -1,11 +1,11 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - H1 REGIME ENGINE 4.8
+ * QUANTUM GOLD - H1 REGIME ENGINE 5.0
  *
  * H1: Market regime and directional bias
  * Strong trend: 4/4 directional votes.
- * Early trend: minimum 3/4 directional votes.
+ * Early trend: 3/4 or 4/4 with quality filters.
  * Manual MT5 only. No guaranteed profits.
  */
 
@@ -92,12 +92,10 @@ function makeResult(
   reason: string,
   metrics: RegimeMetrics
 ): RegimeResult {
-  const score = Math.max(0, Math.min(100, Math.round(confidence)));
-
   return {
     regime,
     type: regime,
-    confidence: score,
+    confidence: Math.max(0, Math.min(100, Math.round(confidence))),
     allowTrading,
     reason,
     metrics
@@ -400,7 +398,6 @@ export function detectMarketRegime(
     );
   }
 
-  // Strong H1 trend requires all four direction checks.
   const strongBullish = bullishVotes === 4;
   const strongBearish = bearishVotes === 4;
   const aligned = strongBullish || strongBearish;
@@ -425,14 +422,28 @@ export function detectMarketRegime(
 
   const diGap = Math.abs(directional.plusDI - directional.minusDI);
 
-  // Early H1 trend accepts 3/4 votes, never 2/4.
   const earlyBullish = bullishVotes >= 3;
   const earlyBearish = bearishVotes >= 3;
 
+  // 4/4 votes: one efficiency measurement may confirm early quality.
+  // 3/4 votes: both efficiency measurements must pass.
+  const fullAlignment = earlyBullish
+    ? bullishVotes === 4
+    : earlyBearish && bearishVotes === 4;
+
+  const efficiencyConfirmed = fullAlignment
+    ? (
+        eff20 >= CFG.EARLY_EFFICIENCY ||
+        eff10 >= CFG.EARLY_SHORT_EFFICIENCY
+      )
+    : (
+        eff20 >= CFG.EARLY_EFFICIENCY &&
+        eff10 >= CFG.EARLY_SHORT_EFFICIENCY
+      );
+
   const earlyQuality =
     directional.adx >= CFG.EARLY_ADX &&
-    eff20 >= CFG.EARLY_EFFICIENCY &&
-    eff10 >= CFG.EARLY_SHORT_EFFICIENCY &&
+    efficiencyConfirmed &&
     Math.abs(slope) >= CFG.EARLY_SLOPE &&
     diGap >= CFG.EARLY_DI_GAP;
 
