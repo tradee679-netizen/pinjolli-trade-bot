@@ -1,10 +1,10 @@
 
 /**
  * ELITEPIPS 5.4 - CPI / NFP NEWS PROTECTION
- * Official calendar: U.S. Bureau of Labor Statistics.
  *
+ * Official calendar: U.S. Bureau of Labor Statistics.
  * Blocks new signals 30 minutes before and after CPI/NFP.
- * If calendar verification fails, the engine must fail closed.
+ * Calendar errors must stop signal generation (fail closed).
  */
 
 export interface NewsStatus {
@@ -30,12 +30,15 @@ const CALENDAR_URL =
 
 const CACHE_KEY = "elite:news:bls-calendar:v1";
 const CACHE_TTL_SECONDS = 6 * 60 * 60;
+
 const BLOCK_BEFORE_MS = 30 * 60 * 1000;
 const BLOCK_AFTER_MS = 30 * 60 * 1000;
 const LOOKAHEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
 function unfoldIcs(text: string): string[] {
-  return text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+  return text
+    .replace(/\r?\n[ \t]/g, "")
+    .split(/\r?\n/);
 }
 
 function easternLocalToUtc(value: string): number {
@@ -47,7 +50,12 @@ function easternLocalToUtc(value: string): number {
   const second = Number(value.slice(13, 15) || "0");
 
   const target = Date.UTC(
-    year, month - 1, day, hour, minute, second
+    year,
+    month - 1,
+    day,
+    hour,
+    minute,
+    second
   );
 
   let guess = target;
@@ -66,8 +74,10 @@ function easternLocalToUtc(value: string): number {
   for (let i = 0; i < 3; i++) {
     const parts = formatter.formatToParts(new Date(guess));
 
-    const get = (type: string) =>
-      Number(parts.find(p => p.type === type)?.value || 0);
+    const get = (type: string): number =>
+      Number(
+        parts.find(part => part.type === type)?.value || 0
+      );
 
     const represented = Date.UTC(
       get("year"),
@@ -86,11 +96,15 @@ function easternLocalToUtc(value: string): number {
 
 function parseIcsDate(line: string): number | null {
   const colon = line.indexOf(":");
-  if (colon < 0) return null;
+
+  if (colon < 0) {
+    return null;
+  }
 
   const property = line.slice(0, colon);
   const value = line.slice(colon + 1).trim();
 
+  // UTC date/time.
   if (/^\d{8}T\d{6}Z$/.test(value)) {
     const year = Number(value.slice(0, 4));
     const month = Number(value.slice(4, 6));
@@ -100,16 +114,27 @@ function parseIcsDate(line: string): number | null {
     const second = Number(value.slice(13, 15));
 
     return Date.UTC(
-      year, month - 1, day, hour, minute, second
+      year,
+      month - 1,
+      day,
+      hour,
+      minute,
+      second
     );
   }
 
+  // Local date/time. BLS release calendar uses Eastern time.
   if (/^\d{8}T\d{6}$/.test(value)) {
-    if (/TZID=America\/New_York/i.test(property)) {
+    if (
+      /TZID=America\/New_York/i.test(property) ||
+      !/TZID=/i.test(property)
+    ) {
       return easternLocalToUtc(value);
     }
 
-    return easternLocalToUtc(value);
+    throw new Error(
+      `UNSUPPORTED BLS TIMEZONE: ${property}`
+    );
   }
 
   return null;
@@ -169,7 +194,9 @@ function parseCalendar(
       continue;
     }
 
-    if (!inside) continue;
+    if (!inside) {
+      continue;
+    }
 
     if (line.startsWith("DTSTART")) {
       startLine = line;
@@ -199,7 +226,8 @@ async function loadCalendar(
     cached &&
     Array.isArray(cached.events) &&
     Number.isFinite(cached.fetchedAt) &&
-    now - cached.fetchedAt < CACHE_TTL_SECONDS * 1000
+    now - cached.fetchedAt <
+      CACHE_TTL_SECONDS * 1000
   ) {
     return cached.events;
   }
@@ -213,7 +241,7 @@ async function loadCalendar(
 
   if (!response.ok) {
     throw new Error(
-      \`BLS CALENDAR HTTP \${response.status}\`
+      `BLS CALENDAR HTTP ${response.status}`
     );
   }
 
@@ -245,7 +273,9 @@ async function loadCalendar(
   await kv.put(
     CACHE_KEY,
     JSON.stringify(record),
-    { expirationTtl: CACHE_TTL_SECONDS }
+    {
+      expirationTtl: CACHE_TTL_SECONDS
+    }
   );
 
   return events;
@@ -258,8 +288,11 @@ export async function getNewsStatus(
   const events = await loadCalendar(kv);
 
   const active = events.find(event => {
-    const from = event.timestamp - BLOCK_BEFORE_MS;
-    const until = event.timestamp + BLOCK_AFTER_MS;
+    const from =
+      event.timestamp - BLOCK_BEFORE_MS;
+
+    const until =
+      event.timestamp + BLOCK_AFTER_MS;
 
     return now >= from && now <= until;
   });
@@ -272,12 +305,14 @@ export async function getNewsStatus(
     return {
       blocked: true,
       reason:
-        \`NEWS LOCK: \${active.name} \` +
+        `NEWS LOCK: ${active.name} ` +
         (minutes >= 0
-          ? \`in \${minutes} min\`
-          : \`\${Math.abs(minutes)} min ago\`),
+          ? `in ${minutes} min`
+          : `${Math.abs(minutes)} min ago`),
       event: active.name,
-      eventAt: new Date(active.timestamp).toISOString(),
+      eventAt: new Date(
+        active.timestamp
+      ).toISOString(),
       minutesToEvent: minutes
     };
   }
@@ -289,14 +324,16 @@ export async function getNewsStatus(
   return {
     blocked: false,
     reason: next
-      ? \`NEWS CLEAR: next \${next.name} at \${new Date(next.timestamp).toISOString()}\`
+      ? `NEWS CLEAR: next ${next.name} at ${new Date(next.timestamp).toISOString()}`
       : "NEWS CLEAR: no scheduled CPI/NFP event",
     event: next?.name || null,
     eventAt: next
       ? new Date(next.timestamp).toISOString()
       : null,
     minutesToEvent: next
-      ? Math.round((next.timestamp - now) / 60000)
+      ? Math.round(
+          (next.timestamp - now) / 60000
+        )
       : null
   };
 }
