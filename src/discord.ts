@@ -1,11 +1,12 @@
 
 /**
  * ELITEPIPS PRO
- * DISCORD NOTIFICATION SYSTEM 5.1
+ * DISCORD NOTIFICATION SYSTEM 5.3
  *
  * XAUUSD
  * MANUAL MT5 ONLY
  * No automatic trading.
+ * No guaranteed profits.
  */
 
 import type { Signal } from "./engine";
@@ -165,12 +166,12 @@ function formatSignal(signal: Signal) {
     },
     embeds: [
       {
-        title: "🥇 ELITEPIPS — GOLD SIGNAL 5.1",
+        title: "🥇 ELITEPIPS — GOLD SIGNAL 5.3",
 
         description: [
           `📊 **INSTRUMENT:** ${signal.symbol}`,
           `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`,
-          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.1"
+          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.3"
         ].join("\n"),
 
         color,
@@ -224,7 +225,7 @@ function formatSignal(signal: Signal) {
         ],
 
         footer: {
-          text: "ELITEPIPS PRO • QUANTUM GOLD 5.1 • NO AUTO TRADING"
+          text: "ELITEPIPS PRO • QUANTUM GOLD 5.3 • NO AUTO TRADING • NO GUARANTEED PROFITS"
         },
 
         timestamp: new Date(
@@ -287,7 +288,7 @@ export async function sendDiscordSignal(
 
     return {
       success: true,
-      message: "ELITEPIPS 5.1 SIGNAL SENT SUCCESSFULLY"
+      message: "ELITEPIPS 5.3 SIGNAL SENT SUCCESSFULLY"
     };
   } catch (error) {
     return {
