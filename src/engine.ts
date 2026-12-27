@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE ENGINE 5.2
+ * QUANTUM GOLD - INTELLIGENCE ENGINE 5.3
  *
  * H1: Structured market regime + directional bias
  * M15: Fresh liquidity sweep + confirmed BOS
@@ -116,7 +116,7 @@ const CONFIG = {
   TP1_R: 2.5,
   TP2_R: 4.0,
 
-  MIN_SCORE: 85
+  MIN_SCORE: 80
 };
 
 function wait(reason: string): EngineResult {
@@ -173,7 +173,7 @@ function cleanCandles(input: Candle[]): Candle[] {
 
 function atr(
   candles: Candle[],
-  period = 14
+  period = CONFIG.ATR_PERIOD
 ): number {
   if (candles.length < period + 1) {
     return NaN;
@@ -359,7 +359,6 @@ function detectSweepAndBOS(
 
       if (!confirmed) continue;
 
-      // BOS must still be recent.
       if (
         latest - bosIndex >
         CONFIG.MAX_BOS_AGE
@@ -367,8 +366,6 @@ function detectSweepAndBOS(
         continue;
       }
 
-      // The latest closed M15 candle must
-      // still respect the broken structure.
       const latestClose = candles[latest].close;
 
       const structureStillValid =
@@ -1010,7 +1007,7 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 5.2",
+      "QUANTUM GOLD INTELLIGENCE 5.3",
       "H1 STRUCTURED REGIME DIRECTION",
       "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
@@ -1026,7 +1023,7 @@ export function generateSignal(input: {
       hasBidAsk
         ? "LIVE BID ASK EXECUTION-SIDE ENTRY REFERENCE"
         : "CANDLE CLOSE ENTRY FALLBACK - QUOTE NOT PROVIDED",
-      "MINIMUM SETUP QUALITY SCORE 85",
+      "MINIMUM SETUP QUALITY SCORE 80",
       "STRUCTURAL STOP LOSS",
       "TP1 2.5R",
       "TP2 4R",
@@ -1040,7 +1037,7 @@ export function generateSignal(input: {
   return {
     status: "SIGNAL",
     reason:
-      "QUANTUM GOLD 5.2 SETUP CONFIRMED",
+      "QUANTUM GOLD 5.3 SETUP CONFIRMED",
     signal
   };
 }
