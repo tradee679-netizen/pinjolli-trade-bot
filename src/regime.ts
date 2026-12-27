@@ -7,7 +7,6 @@
  * Strong trend: 4/4 directional votes.
  * Early trend: 3/4 or 4/4 with quality filters.
  *
- * Direction is returned as structured data.
  * Manual MT5 only. No guaranteed profits.
  */
 
@@ -66,7 +65,7 @@ const CFG = {
   EARLY_SHORT_EFFICIENCY: 0.04,
   EARLY_PARTIAL_SHORT_EFFICIENCY: 0.08,
   EARLY_SLOPE: 0.006,
-  EARLY_DI_GAP: 3,
+  EARLY_DI_GAP: 2,
 
   RANGE_ADX: 14,
   RANGE_EFFICIENCY: 0.12,
@@ -560,15 +559,6 @@ export function detectMarketRegime(
   const fullAlignment =
     bullishVotes === 4 || bearishVotes === 4;
 
-  /*
-   * 4/4 alignment:
-   * Existing efficiency confirmation is preserved.
-   *
-   * 3/4 alignment:
-   * Allow either sufficient medium-term efficiency
-   * or stronger short-term efficiency.
-   * Other quality filters remain mandatory.
-   */
   const efficiencyConfirmed = fullAlignment
     ? (
         eff20 >= CFG.EARLY_EFFICIENCY ||
