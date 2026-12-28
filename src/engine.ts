@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE ENGINE 5.3
+ * QUANTUM GOLD - INTELLIGENCE ENGINE 5.4
  *
  * H1: Structured market regime + directional bias
  * M15: Fresh liquidity sweep + confirmed BOS
