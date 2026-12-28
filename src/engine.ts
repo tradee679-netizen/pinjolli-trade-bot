@@ -331,6 +331,11 @@ function detectSweepAndBOS(
       0.000001
     );
 
+    // Judge rejection by where the candle closes in its full range,
+    // not by candle body color alone. This accepts valid wick-reclaims
+    // while still requiring a decisive close away from the swept level.
+    const closeLocation = (sweep.close - sweep.low) / range;
+
     const bullishWick = sweep.low < liquidityLow;
     const bearishWick = sweep.high > liquidityHigh;
     if (bullishWick) bullishSweepWicks++;
@@ -346,10 +351,10 @@ function detectSweepAndBOS(
     if (bearishReclaim) bearishReclaims++;
 
     const bullishSweep =
-      bullishReclaim && isBullish(sweep);
+      bullishReclaim && closeLocation >= 0.60;
 
     const bearishSweep =
-      bearishReclaim && isBearish(sweep);
+      bearishReclaim && closeLocation <= 0.40;
 
     if (!bullishSweep && !bearishSweep) {
       if (bullishReclaim || bearishReclaim) {
