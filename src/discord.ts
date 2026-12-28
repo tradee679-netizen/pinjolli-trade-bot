@@ -288,7 +288,7 @@ export async function sendDiscordSignal(
 
     return {
       success: true,
-      message: "ELITEPIPS 5.3 SIGNAL SENT SUCCESSFULLY"
+      message: "ELITEPIPS 5.4 SIGNAL SENT SUCCESSFULLY"
     };
   } catch (error) {
     return {
