@@ -1,4 +1,3 @@
-
 /**
  * ELITEPIPS BOT PREMIUM
  * QUANTUM GOLD - INTELLIGENCE 5.4
@@ -7,7 +6,7 @@
  * M15: Liquidity Sweep + Confirmed BOS
  * M5: Displacement + FVG + Retest + Rejection
  *
- * CPI / NFP NEWS FILTER
+ * CPI / NFP NEWS FILTER DISABLED
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
@@ -27,7 +26,6 @@ import {
 } from "./engine";
 
 import { sendDiscordSignal } from "./discord";
-import { getNewsStatus } from "./news";
 
 export { SignalDedupe } from "./dedupe";
 
@@ -774,46 +772,10 @@ async function processEngineResult(
 
 async function runEngine(env: Env): Promise<unknown> {
   try {
-    // Keep Discord retry processing active even during a news lock.
+    // Keep Discord retry processing active.
     await retryPendingDiscord(env);
 
-    // CPI/NFP calendar verification is mandatory before market analysis.
-    // If the calendar cannot be verified, the catch block records ERROR
-    // and no new signal can be generated.
-    const news = await getNewsStatus(env.SIGNAL_KV);
-
-    if (news.blocked) {
-      const timestamp = new Date().toISOString();
-
-      const record: AnalysisRecord = {
-        id: `${Date.now()}-${crypto.randomUUID()}`,
-        timestamp,
-        symbol: CONFIG.SYMBOL,
-        status: "WAIT",
-        timeframe: "NEWS",
-        reason: news.reason
-      };
-
-      await saveAnalysis(env, record);
-
-      await saveLatestResult(env, {
-        status: "WAIT",
-        reason: news.reason,
-        timestamp,
-        signal: null
-      });
-
-      return {
-        status: "WAIT",
-        reason: news.reason,
-        newsFilter: true,
-        event: news.event,
-        eventAt: news.eventAt,
-        minutesToEvent: news.minutesToEvent,
-        signal: null
-      };
-    }
-
+    // CPI/NFP filter disabled. Continue with normal XAUUSD market analysis.
     const [h1, m15, m5, quote] = await Promise.all([
       fetchCandles(env, "1h"),
       fetchCandles(env, "15m"),
@@ -842,10 +804,7 @@ async function runEngine(env: Env): Promise<unknown> {
       bid: quote.bid,
       ask: quote.ask,
       spread: quote.spread,
-      newsFilter: true,
-      newsStatus: news.reason,
-      nextNewsEvent: news.event,
-      nextNewsEventAt: news.eventAt,
+      newsFilter: false,
       signal: result.signal || null
     };
   } catch (error) {
@@ -894,11 +853,9 @@ async function handleRequest(
       kv: Boolean(env.SIGNAL_KV),
       durableObjectDedupe: Boolean(env.SIGNAL_DEDUPE),
       strategy: CONFIG.STRATEGY,
-      newsFilter: true,
-      newsSource: "US BUREAU OF LABOR STATISTICS (BLS)",
-      newsEvents: ["CPI", "NFP"],
-      newsBlockBeforeMinutes: 30,
-      newsBlockAfterMinutes: 30,
+      newsFilter: false,
+      newsSource: "DISABLED",
+      newsEvents: [],
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
@@ -911,30 +868,14 @@ async function handleRequest(
     });
   }
 
-  // Checks the official BLS calendar and reports its current status.
+  // Compatibility endpoint: CPI/NFP news filter is disabled.
   if (path === "/api/news") {
-    try {
-      const news = await getNewsStatus(env.SIGNAL_KV);
-
-      return json({
-        status: "OK",
-        source: "BLS",
-        ...news
-      });
-    } catch (error) {
-      return json(
-        {
-          status: "ERROR",
-          source: "BLS",
-          reason:
-            error instanceof Error
-              ? error.message
-              : "NEWS CALENDAR ERROR",
-          signalGenerationBlocked: true
-        },
-        503
-      );
-    }
+    return json({
+      status: "DISABLED",
+      source: "NONE",
+      reason: "CPI/NFP news filter is disabled",
+      signalGenerationBlocked: false
+    });
   }
 
   if (path === "/api/signal") {
