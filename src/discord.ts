@@ -166,12 +166,12 @@ function formatSignal(signal: Signal) {
     },
     embeds: [
       {
-        title: "🥇 ELITEPIPS — GOLD SIGNAL 5.3",
+        title: "🥇 ELITEPIPS — GOLD SIGNAL 5.4",
 
         description: [
           `📊 **INSTRUMENT:** ${signal.symbol}`,
           `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`,
-          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.3"
+          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.4"
         ].join("\n"),
 
         color,
@@ -225,7 +225,7 @@ function formatSignal(signal: Signal) {
         ],
 
         footer: {
-          text: "ELITEPIPS PRO • QUANTUM GOLD 5.3 • NO AUTO TRADING • NO GUARANTEED PROFITS"
+          text: "ELITEPIPS PRO • QUANTUM GOLD 5.4 • NO AUTO TRADING • NO GUARANTEED PROFITS"
         },
 
         timestamp: new Date(
