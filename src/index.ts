@@ -532,14 +532,18 @@ async function retryPendingDiscord(
   if (!env.DISCORD_WEBHOOK_URL) return;
 
   try {
+    // Keep retries bounded so a large Discord backlog cannot
+    // delay the scheduled market scan.
     const pending = await env.SIGNAL_KV.list({
       prefix: CONFIG.PENDING_DISCORD_PREFIX,
-      limit: 50
+      limit: 5
     });
 
-    for (const item of pending.keys) {
-      await deliverPendingDiscord(env, item.name);
-    }
+    await Promise.allSettled(
+      pending.keys.map(item =>
+        deliverPendingDiscord(env, item.name)
+      )
+    );
   } catch (error) {
     console.error("Discord retry queue error:", error);
   }
@@ -786,10 +790,9 @@ async function processEngineResult(
 
 async function runEngine(env: Env): Promise<unknown> {
   try {
-    // Keep Discord retry processing active.
-    await retryPendingDiscord(env);
-
     // CPI/NFP filter disabled. Continue with normal XAUUSD market analysis.
+    // Discord retries are processed after the market scan so a backlog
+    // cannot postpone fresh price and candle analysis.
     const [h1, m15, m5, quote] = await Promise.all([
       fetchCandles(env, "1h"),
       fetchCandles(env, "15m"),
@@ -846,6 +849,10 @@ async function runEngine(env: Env): Promise<unknown> {
     console.error("Engine error:", error);
 
     return record;
+  } finally {
+    // Retry at most five queued Discord messages in parallel after
+    // market analysis; the queue remains active without starving scans.
+    await retryPendingDiscord(env);
   }
 }
 
