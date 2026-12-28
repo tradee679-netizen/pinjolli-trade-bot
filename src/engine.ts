@@ -264,6 +264,8 @@ function detectSweepAndBOS(
   const latest = candles.length - 1;
   let bullishReclaims = 0;
   let bearishReclaims = 0;
+  let bullishSweepWicks = 0;
+  let bearishSweepWicks = 0;
   let rejectedBySweepCandleColor = 0;
   let directionalSweeps = 0;
   let bosChecks = 0;
@@ -329,13 +331,16 @@ function detectSweepAndBOS(
       0.000001
     );
 
+    const bullishWick = sweep.low < liquidityLow;
+    const bearishWick = sweep.high > liquidityHigh;
+    if (bullishWick) bullishSweepWicks++;
+    if (bearishWick) bearishSweepWicks++;
+
     const bullishReclaim =
-      sweep.low < liquidityLow &&
-      sweep.close > liquidityLow;
+      bullishWick && sweep.close > liquidityLow;
 
     const bearishReclaim =
-      sweep.high > liquidityHigh &&
-      sweep.close < liquidityHigh;
+      bearishWick && sweep.close < liquidityHigh;
 
     if (bullishReclaim) bullishReclaims++;
     if (bearishReclaim) bearishReclaims++;
@@ -452,6 +457,8 @@ function detectSweepAndBOS(
   return {
     setup: null,
     diagnostics: [
+      `BULL_WICKS=${bullishSweepWicks}`,
+      `BEAR_WICKS=${bearishSweepWicks}`,
       `BULL_RECLAIMS=${bullishReclaims}`,
       `BEAR_RECLAIMS=${bearishReclaims}`,
       `COLOR_REJECTS=${rejectedBySweepCandleColor}`,
