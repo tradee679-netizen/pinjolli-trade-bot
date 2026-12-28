@@ -1,14 +1,11 @@
 
 /**
- * ELITEPIPS 5.4 - CPI / NFP NEWS PROTECTION
+ * ELITEPIPS 5.5 - CPI / NFP NEWS PROTECTION
+ * Calendar provider: XOOMAR Economic Calendar API
  *
- * Sources:
- * Official BLS CPI schedule
- * Official BLS Employment Situation (NFP) schedule
- *
- * Blocks signals 30 minutes before and after CPI/NFP.
- * FAIL CLOSED: if either calendar cannot be verified,
- * signal generation remains blocked.
+ * Blocks signals only 30 minutes before and after CPI/NFP.
+ * Refreshes every 6 hours.
+ * Uses verified KV cache for up to 48 hours during outages.
  */
 
 export interface NewsStatus {
@@ -26,221 +23,154 @@ interface NewsEvent {
 
 interface CachedCalendar {
   fetchedAt: number;
+  dataUpdatedAt: number;
   events: NewsEvent[];
 }
 
-const CPI_URL =
-  "https://www.bls.gov/schedule/news_release/cpi.htm";
+interface XoomarEvent {
+  source?: string;
+  eventName?: string;
+  importance?: string;
+  scheduledAt?: string;
+}
 
-const NFP_URL =
-  "https://www.bls.gov/schedule/news_release/empsit.htm";
+interface XoomarResponse {
+  data?: XoomarEvent[];
+  updatedAt?: string;
+  source?: string;
+}
 
-const CACHE_KEY = "elite:news:bls-calendar:v2";
+const CALENDAR_URL =
+  "https://xoomar.com/api/markets/calendar";
 
-const CACHE_TTL_SECONDS = 6 * 60 * 60;
+const CACHE_KEY =
+  "elite:news:xoomar-calendar:v3";
 
-const BLOCK_BEFORE_MS = 30 * 60 * 1000;
-const BLOCK_AFTER_MS = 30 * 60 * 1000;
+const REFRESH_AFTER_MS =
+  6 * 60 * 60 * 1000;
+
+const MAX_CACHE_AGE_MS =
+  48 * 60 * 60 * 1000;
+
+const MAX_PROVIDER_DATA_AGE_MS =
+  7 * 24 * 60 * 60 * 1000;
+
+const BLOCK_BEFORE_MS =
+  30 * 60 * 1000;
+
+const BLOCK_AFTER_MS =
+  30 * 60 * 1000;
 
 const LOOKAHEAD_MS =
   120 * 24 * 60 * 60 * 1000;
 
-const MONTHS: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12
-};
-
-function easternToUtc(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number
-): number {
-  const target = Date.UTC(
-    year,
-    month - 1,
-    day,
-    hour,
-    minute,
-    0
-  );
-
-  let guess = target;
-
-  const formatter = new Intl.DateTimeFormat(
-    "en-US",
-    {
-      timeZone: "America/New_York",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23"
-    }
-  );
-
-  for (let i = 0; i < 4; i++) {
-    const parts = formatter.formatToParts(
-      new Date(guess)
-    );
-
-    const get = (type: string): number =>
-      Number(
-        parts.find(p => p.type === type)?.value || 0
-      );
-
-    const represented = Date.UTC(
-      get("year"),
-      get("month") - 1,
-      get("day"),
-      get("hour"),
-      get("minute"),
-      get("second")
-    );
-
-    guess += target - represented;
-  }
-
-  return guess;
+function utcDate(value: Date): string {
+  return value.toISOString().slice(0, 10);
 }
 
-function cleanHtml(value: string): string {
-  return value
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;|&#xA0;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&ndash;|&#8211;/gi, "-")
-    .replace(/&mdash;|&#8212;/gi, "-")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/\s+/g, " ")
-    .trim();
+function isFreshTimestamp(
+  timestamp: number,
+  now: number,
+  maxAgeMs: number
+): boolean {
+  return (
+    Number.isFinite(timestamp) &&
+    timestamp <= now + 5 * 60 * 1000 &&
+    now - timestamp <= maxAgeMs
+  );
 }
 
-function parseSchedulePage(
-  html: string,
-  eventName: string,
+function isValidCachedCalendar(
+  cached: CachedCalendar | null,
+  now: number
+): cached is CachedCalendar {
+  return Boolean(
+    cached &&
+    Array.isArray(cached.events) &&
+    cached.events.length >= 2 &&
+    Number.isFinite(cached.fetchedAt) &&
+    cached.fetchedAt <= now &&
+    now - cached.fetchedAt <= MAX_CACHE_AGE_MS &&
+    isFreshTimestamp(
+      cached.dataUpdatedAt,
+      now,
+      MAX_PROVIDER_DATA_AGE_MS
+    ) &&
+    cached.events.some(e => e.name === "CPI") &&
+    cached.events.some(e => e.name === "NFP")
+  );
+}
+
+function normalizeEvents(
+  rows: XoomarEvent[],
   now: number
 ): NewsEvent[] {
-  if (
-    html.length < 500 ||
-    !html.toLowerCase().includes("release date")
-  ) {
-    throw new Error(
-      `BLS ${eventName} SCHEDULE INVALID`
-    );
-  }
-
+  const end = now + LOOKAHEAD_MS;
   const events: NewsEvent[] = [];
 
-  const rows = html.match(
-    /<tr\b[^>]*>[\s\S]*?<\/tr>/gi
-  ) || [];
-
-  const datePattern =
-    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{1,2}),?\s+(\d{4})\b/i;
-
-  const timePattern =
-    /\b(0?[1-9]|1[0-2]):([0-5]\d)\s*(AM|PM)\b/i;
-
   for (const row of rows) {
-    const text = cleanHtml(row);
-
-    const dateMatch = text.match(datePattern);
-    const timeMatch = text.match(timePattern);
-
-    if (!dateMatch || !timeMatch) {
+    if (
+      String(row.source || "").toLowerCase() !== "bls"
+    ) {
       continue;
     }
 
-    const monthName = dateMatch[1]
-      .toLowerCase()
-      .replace(/\.$/, "");
+    const label = String(row.eventName || "");
 
-    const month = MONTHS[monthName];
-    const day = Number(dateMatch[2]);
-    const year = Number(dateMatch[3]);
+    const isCpi =
+      /\bcpi\b|consumer price index/i.test(label);
 
-    let hour = Number(timeMatch[1]);
-    const minute = Number(timeMatch[2]);
-    const period = timeMatch[3].toUpperCase();
+    const isNfp =
+      /nonfarm payrolls|employment situation/i.test(label);
 
-    if (!month || !day || !year) {
+    if (!isCpi && !isNfp) {
       continue;
     }
 
-    if (period === "PM" && hour !== 12) {
-      hour += 12;
-    }
-
-    if (period === "AM" && hour === 12) {
-      hour = 0;
-    }
-
-    const timestamp = easternToUtc(
-      year,
-      month,
-      day,
-      hour,
-      minute
+    const timestamp = Date.parse(
+      String(row.scheduledAt || "")
     );
 
     if (
-      timestamp >= now - BLOCK_AFTER_MS &&
-      timestamp <= now + LOOKAHEAD_MS
+      !Number.isFinite(timestamp) ||
+      timestamp < now - BLOCK_AFTER_MS ||
+      timestamp > end
     ) {
-      events.push({
-        name: eventName,
-        timestamp
-      });
+      continue;
     }
+
+    events.push({
+      name: isCpi ? "CPI" : "NFP",
+      timestamp
+    });
   }
 
-  if (events.length === 0) {
-    throw new Error(
-      `BLS ${eventName} SCHEDULE HAS NO VERIFIED EVENTS`
-    );
-  }
-
-  return events;
+  return events.sort(
+    (a, b) => a.timestamp - b.timestamp
+  );
 }
 
-async function fetchSchedule(
-  url: string,
-  eventName: string,
+async function fetchCalendar(
   now: number
-): Promise<NewsEvent[]> {
+): Promise<CachedCalendar> {
+  const from = utcDate(
+    new Date(now - 24 * 60 * 60 * 1000)
+  );
+
+  const to = utcDate(
+    new Date(now + LOOKAHEAD_MS)
+  );
+
+  const url =
+    CALENDAR_URL +
+    "?from=" + encodeURIComponent(from) +
+    "&to=" + encodeURIComponent(to) +
+    "&importance=high";
+
   const response = await fetch(url, {
     method: "GET",
     headers: {
-      "Accept": "text/html,application/xhtml+xml"
+      "Accept": "application/json"
     },
     redirect: "follow",
     signal: AbortSignal.timeout(12000)
@@ -248,22 +178,64 @@ async function fetchSchedule(
 
   if (!response.ok) {
     throw new Error(
-      `BLS ${eventName} SCHEDULE HTTP ${response.status}`
+      `XOOMAR CALENDAR HTTP ${response.status}`
     );
   }
 
-  const html = await response.text();
+  const payload =
+    await response.json() as XoomarResponse;
 
-  return parseSchedulePage(
-    html,
-    eventName,
+  if (
+    !payload ||
+    payload.source !== "xoomar.com" ||
+    !Array.isArray(payload.data)
+  ) {
+    throw new Error(
+      "XOOMAR CALENDAR RESPONSE INVALID"
+    );
+  }
+
+  const dataUpdatedAt = Date.parse(
+    String(payload.updatedAt || "")
+  );
+
+  if (
+    !Number.isFinite(dataUpdatedAt) ||
+    !isFreshTimestamp(
+      dataUpdatedAt,
+      now,
+      MAX_PROVIDER_DATA_AGE_MS
+    )
+  ) {
+    throw new Error(
+      "XOOMAR CALENDAR DATA IS STALE"
+    );
+  }
+
+  const events = normalizeEvents(
+    payload.data,
     now
   );
+
+  if (
+    !events.some(e => e.name === "CPI") ||
+    !events.some(e => e.name === "NFP")
+  ) {
+    throw new Error(
+      "XOOMAR CALENDAR MISSING FUTURE CPI OR NFP EVENT"
+    );
+  }
+
+  return {
+    fetchedAt: now,
+    dataUpdatedAt,
+    events
+  };
 }
 
 async function loadCalendar(
   kv: KVNamespace
-): Promise<NewsEvent[]> {
+): Promise<CachedCalendar> {
   const now = Date.now();
 
   const cached = await kv.get<CachedCalendar>(
@@ -272,81 +244,49 @@ async function loadCalendar(
   );
 
   if (
-    cached &&
-    Array.isArray(cached.events) &&
-    cached.events.length >= 2 &&
-    Number.isFinite(cached.fetchedAt) &&
-    cached.fetchedAt <= now &&
-    now - cached.fetchedAt <
-      CACHE_TTL_SECONDS * 1000
+    isValidCachedCalendar(cached, now) &&
+    now - cached.fetchedAt < REFRESH_AFTER_MS
   ) {
-    return cached.events;
+    return cached;
   }
 
-  // Both official sources must be verified.
-  // If either fails, no signals are permitted.
-  const [cpiEvents, nfpEvents] =
-    await Promise.all([
-      fetchSchedule(
-        CPI_URL,
-        "CPI",
-        now
-      ),
-      fetchSchedule(
-        NFP_URL,
-        "NFP / EMPLOYMENT SITUATION",
-        now
-      )
-    ]);
+  try {
+    const fresh = await fetchCalendar(now);
 
-  const events = [
-    ...cpiEvents,
-    ...nfpEvents
-  ].sort(
-    (a, b) => a.timestamp - b.timestamp
-  );
-
-  if (
-    !events.some(e => e.name === "CPI") ||
-    !events.some(
-      e => e.name === "NFP / EMPLOYMENT SITUATION"
-    )
-  ) {
-    throw new Error(
-      "BLS CPI/NFP CALENDAR VERIFICATION FAILED"
+    await kv.put(
+      CACHE_KEY,
+      JSON.stringify(fresh),
+      {
+        expirationTtl:
+          MAX_CACHE_AGE_MS / 1000
+      }
     );
-  }
 
-  const record: CachedCalendar = {
-    fetchedAt: now,
-    events
-  };
-
-  await kv.put(
-    CACHE_KEY,
-    JSON.stringify(record),
-    {
-      expirationTtl: CACHE_TTL_SECONDS
+    return fresh;
+  } catch (error) {
+    if (isValidCachedCalendar(cached, now)) {
+      return cached;
     }
-  );
 
-  return events;
+    throw error;
+  }
 }
 
 export async function getNewsStatus(
   kv: KVNamespace,
   now = Date.now()
 ): Promise<NewsStatus> {
-  const events = await loadCalendar(kv);
+  const calendar = await loadCalendar(kv);
+  const events = calendar.events;
 
   const active = events.find(event => {
-    const from =
+    const start =
       event.timestamp - BLOCK_BEFORE_MS;
 
-    const until =
+    const end =
       event.timestamp + BLOCK_AFTER_MS;
 
-    return now >= from && now <= until;
+    return now >= start && now <= end;
   });
 
   if (active) {
