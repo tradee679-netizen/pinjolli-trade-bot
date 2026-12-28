@@ -382,6 +382,7 @@ function enterSystem(){
   try{sessionStorage.setItem("elitepipsEntered","yes")}catch(e){}
   loadData();
   startAutoRefresh();
+  startLivePriceFeed();
 }
 
 function showPage(page){
@@ -481,7 +482,8 @@ function startLivePriceFeed(){
     .then(()=>setLiveFeedState("● STREAM CONNECTED",true))
     .catch(()=>setLiveFeedState("LIVE FEED UNAVAILABLE"));
 }
-\nlet autoRefreshTimer=null;
+
+let autoRefreshTimer=null;
 let dataLoadInProgress=false;
 
 function startAutoRefresh(){
