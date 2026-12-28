@@ -265,7 +265,7 @@ function detectSweepAndBOS(
   );
 
   for (
-    let sweepIndex = latest - 2;
+    let sweepIndex = latest - 1;
     sweepIndex >= firstSweep;
     sweepIndex--
   ) {
@@ -447,8 +447,7 @@ function findFVG(
     const formation = candles[i];
 
     if (
-      displacement.timestamp <
-      bosCloseTimestamp
+      displacement.timestamp < bosCloseTimestamp
     ) {
       continue;
     }
@@ -985,7 +984,7 @@ export function generateSignal(input: {
       !(roundedSL < roundedEntry &&
         roundedEntry < roundedTP1 &&
         roundedTP1 < roundedTP2)) ||
-    (sweep.direction === "SELL" &&
+    (sweep.direction === "SELL' &&
       !(roundedSL > roundedEntry &&
         roundedEntry > roundedTP1 &&
         roundedTP1 > roundedTP2))
