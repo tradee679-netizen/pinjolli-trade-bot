@@ -266,7 +266,7 @@ function detectSweepAndBOS(
   let bearishReclaims = 0;
   let bullishSweepWicks = 0;
   let bearishSweepWicks = 0;
-  let rejectedBySweepCandleColor = 0;
+  let rejectedBySweepCloseLocation = 0;
   let directionalSweeps = 0;
   let bosChecks = 0;
   let bosCandidates = 0;
@@ -358,7 +358,7 @@ function detectSweepAndBOS(
 
     if (!bullishSweep && !bearishSweep) {
       if (bullishReclaim || bearishReclaim) {
-        rejectedBySweepCandleColor++;
+        rejectedBySweepCloseLocation++;
       }
       continue;
     }
@@ -466,7 +466,7 @@ function detectSweepAndBOS(
       `BEAR_WICKS=${bearishSweepWicks}`,
       `BULL_RECLAIMS=${bullishReclaims}`,
       `BEAR_RECLAIMS=${bearishReclaims}`,
-      `COLOR_REJECTS=${rejectedBySweepCandleColor}`,
+      `CLOSE_LOCATION_REJECTS=${rejectedBySweepCloseLocation}`,
       `DIRECTIONAL_SWEEPS=${directionalSweeps}`,
       `BOS_CHECKS=${bosChecks}`,
       `BOS_CANDIDATES=${bosCandidates}`,
