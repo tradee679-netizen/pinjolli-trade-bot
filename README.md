@@ -1,22 +1,61 @@
-# PINJOLLI TRADE BOT
-Cloudflare Worker (API + signal engine, `src/`) serving a PWA (`public/`). Market data: Twelve Data.
+# ELITEPIPS BOT PREMIUM
+
+Cloudflare Worker and static dashboard for XAUUSD market analysis.
+
+## Current operating model
+
+- Symbol: XAUUSD only.
+- Execution: MANUAL MT5 only. The system does not place trades.
+- Market-data provider: Biquote HTTP API.
+- Timeframes: H1, M15, M5.
+- Strategy: H1 market regime, M15 liquidity sweep and confirmed BOS, M5 displacement/FVG/retest.
+- Notifications: Discord webhook with retry queue.
+- Storage: Cloudflare KV and Durable Object duplicate protection.
+- Scheduled analysis: Cloudflare Cron once per minute.
+- Dashboard: checks the latest stored status automatically every 10 seconds while open and visible.
+
+**Important:** The dashboard's 10-second refresh only retrieves the latest stored result. It does not run a new market scan every 10 seconds. The engine is scheduled once per minute and uses Biquote data. There is currently no direct MT5 terminal/tick connection, no WebSocket feed, and no guarantee that Biquote prices exactly match a broker's MT5 feed. This is not tick-by-tick MT5 synchronization.
+
+No guaranteed profits. Signals are analytical alerts only; execution and risk decisions remain manual.
+
+## Configuration
+
+Cloudflare Worker bindings and secrets are configured in the Cloudflare dashboard. Do not commit secrets.
+
+Required bindings:
+- KV namespace: `SIGNAL_KV`
+- Durable Object namespace: `SIGNAL_DEDUPE`
+
+Environment variables:
+- `DISCORD_WEBHOOK_URL`
+- `ADMIN_TOKEN` (required for the protected manual run endpoint)
+- `BIQUOTE_BASE_URL` (optional; defaults to `https://biquote.io/api`)
 
 ## Deploy
+
 1. `npm install`
 2. `npx wrangler login`
-3. `npx wrangler secret put TWELVEDATA_KEY`  (paste your key; never commit it)
-4. `npx wrangler deploy`
-5. Test: open `https://<your-worker>.workers.dev/api/health`, then `/api/candles?pair=EUR/USD&tf=M15`.
-Local: create `.dev.vars` containing `TWELVEDATA_KEY=...`, run `npm run dev`.
-
-## Install on iPhone
-Open the site in Safari → Share → Add to Home Screen.
+3. Confirm the bindings and secrets above in the Cloudflare dashboard.
+4. `npm run check`
+5. `npm run deploy`
 
 ## API
-- `GET /api/health`
-- `GET /api/quote?pair=EUR/USD`
-- `GET /api/candles?pair=EUR/USD&tf=M15` (candles, EMA 20/50/200, RSI 14, ATR 14)
-- `GET /api/signal?pair=EUR/USD&tf=M15` (BUY / SELL / WAIT, closed candles only)
 
-## Not built yet
-Signal history and performance stats (needs D1/KV), economic calendar filter, WebSocket one-second ticks, bid/ask spread (needs a quote provider that supplies it), React/Vite split.
+- `GET /health` — worker and binding configuration status.
+- `GET /api/signal` — latest stored analysis result.
+- `GET /api/history` — recent generated signals.
+- `GET /api/analysis-history` — recent SIGNAL/WAIT/ERROR analysis records.
+- `GET /api/news` — compatibility endpoint; CPI/NFP filter is disabled.
+- `POST /api/run` — protected manual engine run; requires `Authorization: Bearer <ADMIN_TOKEN>`.
+
+The `discord` field in `/health` confirms that a webhook value is configured; it does not independently prove that a recent Discord message was delivered.
+
+## iPhone dashboard
+
+Open the deployed dashboard in Safari and choose Share → Add to Home Screen. The dashboard polls the latest stored result every 10 seconds while it is open and visible. The underlying Cloudflare engine remains scheduled once per minute.
+
+## Validation
+
+TypeScript validation: `npm run check`.
+
+A successful type check does not establish trading profitability. Backtesting with broker-matched historical XAUUSD data and forward testing are still required before relying on signals.
