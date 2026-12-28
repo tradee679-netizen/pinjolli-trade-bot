@@ -2,9 +2,13 @@
 /**
  * ELITEPIPS 5.4 - CPI / NFP NEWS PROTECTION
  *
- * Official calendar: U.S. Bureau of Labor Statistics.
- * Blocks new signals 30 minutes before and after CPI/NFP.
- * Calendar errors must stop signal generation (fail closed).
+ * Sources:
+ * Official BLS CPI schedule
+ * Official BLS Employment Situation (NFP) schedule
+ *
+ * Blocks signals 30 minutes before and after CPI/NFP.
+ * FAIL CLOSED: if either calendar cannot be verified,
+ * signal generation remains blocked.
  */
 
 export interface NewsStatus {
@@ -25,58 +29,89 @@ interface CachedCalendar {
   events: NewsEvent[];
 }
 
-const CALENDAR_URL =
-  "https://www.bls.gov/schedule/news_release/bls.ics";
+const CPI_URL =
+  "https://www.bls.gov/schedule/news_release/cpi.htm";
 
-const CACHE_KEY = "elite:news:bls-calendar:v1";
+const NFP_URL =
+  "https://www.bls.gov/schedule/news_release/empsit.htm";
+
+const CACHE_KEY = "elite:news:bls-calendar:v2";
+
 const CACHE_TTL_SECONDS = 6 * 60 * 60;
 
 const BLOCK_BEFORE_MS = 30 * 60 * 1000;
 const BLOCK_AFTER_MS = 30 * 60 * 1000;
-const LOOKAHEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
-function unfoldIcs(text: string): string[] {
-  return text
-    .replace(/\r?\n[ \t]/g, "")
-    .split(/\r?\n/);
-}
+const LOOKAHEAD_MS =
+  120 * 24 * 60 * 60 * 1000;
 
-function easternLocalToUtc(value: string): number {
-  const year = Number(value.slice(0, 4));
-  const month = Number(value.slice(4, 6));
-  const day = Number(value.slice(6, 8));
-  const hour = Number(value.slice(9, 11));
-  const minute = Number(value.slice(11, 13));
-  const second = Number(value.slice(13, 15) || "0");
+const MONTHS: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12
+};
 
+function easternToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number
+): number {
   const target = Date.UTC(
     year,
     month - 1,
     day,
     hour,
     minute,
-    second
+    0
   );
 
   let guess = target;
 
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23"
-  });
+  const formatter = new Intl.DateTimeFormat(
+    "en-US",
+    {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23"
+    }
+  );
 
-  for (let i = 0; i < 3; i++) {
-    const parts = formatter.formatToParts(new Date(guess));
+  for (let i = 0; i < 4; i++) {
+    const parts = formatter.formatToParts(
+      new Date(guess)
+    );
 
     const get = (type: string): number =>
       Number(
-        parts.find(part => part.type === type)?.value || 0
+        parts.find(p => p.type === type)?.value || 0
       );
 
     const represented = Date.UTC(
@@ -94,121 +129,135 @@ function easternLocalToUtc(value: string): number {
   return guess;
 }
 
-function parseIcsDate(line: string): number | null {
-  const colon = line.indexOf(":");
-
-  if (colon < 0) {
-    return null;
-  }
-
-  const property = line.slice(0, colon);
-  const value = line.slice(colon + 1).trim();
-
-  // UTC date/time.
-  if (/^\d{8}T\d{6}Z$/.test(value)) {
-    const year = Number(value.slice(0, 4));
-    const month = Number(value.slice(4, 6));
-    const day = Number(value.slice(6, 8));
-    const hour = Number(value.slice(9, 11));
-    const minute = Number(value.slice(11, 13));
-    const second = Number(value.slice(13, 15));
-
-    return Date.UTC(
-      year,
-      month - 1,
-      day,
-      hour,
-      minute,
-      second
-    );
-  }
-
-  // Local date/time. BLS release calendar uses Eastern time.
-  if (/^\d{8}T\d{6}$/.test(value)) {
-    if (
-      /TZID=America\/New_York/i.test(property) ||
-      !/TZID=/i.test(property)
-    ) {
-      return easternLocalToUtc(value);
-    }
-
-    throw new Error(
-      `UNSUPPORTED BLS TIMEZONE: ${property}`
-    );
-  }
-
-  return null;
+function cleanHtml(value: string): string {
+  return value
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;|&#xA0;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&ndash;|&#8211;/gi, "-")
+    .replace(/&mdash;|&#8212;/gi, "-")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function parseCalendar(
-  ics: string,
+function parseSchedulePage(
+  html: string,
+  eventName: string,
   now: number
 ): NewsEvent[] {
-  const lines = unfoldIcs(ics);
+  if (
+    html.length < 500 ||
+    !html.toLowerCase().includes("release date")
+  ) {
+    throw new Error(
+      `BLS ${eventName} SCHEDULE INVALID`
+    );
+  }
+
   const events: NewsEvent[] = [];
 
-  let inside = false;
-  let startLine = "";
-  let summary = "";
+  const rows = html.match(
+    /<tr\b[^>]*>[\s\S]*?<\/tr>/gi
+  ) || [];
 
-  for (const line of lines) {
-    if (line === "BEGIN:VEVENT") {
-      inside = true;
-      startLine = "";
-      summary = "";
+  const datePattern =
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{1,2}),?\s+(\d{4})\b/i;
+
+  const timePattern =
+    /\b(0?[1-9]|1[0-2]):([0-5]\d)\s*(AM|PM)\b/i;
+
+  for (const row of rows) {
+    const text = cleanHtml(row);
+
+    const dateMatch = text.match(datePattern);
+    const timeMatch = text.match(timePattern);
+
+    if (!dateMatch || !timeMatch) {
       continue;
     }
 
-    if (line === "END:VEVENT") {
-      if (inside && startLine && summary) {
-        const normalized = summary
-          .replace(/\\,/g, ",")
-          .replace(/\\;/g, ";")
-          .replace(/\\n/gi, " ")
-          .toLowerCase();
+    const monthName = dateMatch[1]
+      .toLowerCase()
+      .replace(/\.$/, "");
 
-        const isCpi =
-          normalized.includes("consumer price index");
+    const month = MONTHS[monthName];
+    const day = Number(dateMatch[2]);
+    const year = Number(dateMatch[3]);
 
-        const isNfp =
-          normalized.includes("employment situation");
+    let hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    const period = timeMatch[3].toUpperCase();
 
-        const timestamp = parseIcsDate(startLine);
-
-        if (
-          timestamp !== null &&
-          timestamp >= now - BLOCK_AFTER_MS &&
-          timestamp <= now + LOOKAHEAD_MS &&
-          (isCpi || isNfp)
-        ) {
-          events.push({
-            name: isCpi
-              ? "CPI"
-              : "NFP / EMPLOYMENT SITUATION",
-            timestamp
-          });
-        }
-      }
-
-      inside = false;
+    if (!month || !day || !year) {
       continue;
     }
 
-    if (!inside) {
-      continue;
+    if (period === "PM" && hour !== 12) {
+      hour += 12;
     }
 
-    if (line.startsWith("DTSTART")) {
-      startLine = line;
+    if (period === "AM" && hour === 12) {
+      hour = 0;
     }
 
-    if (line.startsWith("SUMMARY:")) {
-      summary = line.slice(8);
+    const timestamp = easternToUtc(
+      year,
+      month,
+      day,
+      hour,
+      minute
+    );
+
+    if (
+      timestamp >= now - BLOCK_AFTER_MS &&
+      timestamp <= now + LOOKAHEAD_MS
+    ) {
+      events.push({
+        name: eventName,
+        timestamp
+      });
     }
   }
 
-  return events.sort(
-    (a, b) => a.timestamp - b.timestamp
+  if (events.length === 0) {
+    throw new Error(
+      `BLS ${eventName} SCHEDULE HAS NO VERIFIED EVENTS`
+    );
+  }
+
+  return events;
+}
+
+async function fetchSchedule(
+  url: string,
+  eventName: string,
+  now: number
+): Promise<NewsEvent[]> {
+  const response = await fetch(url, {
+    method: "GET",
+    headers: {
+      "Accept": "text/html,application/xhtml+xml"
+    },
+    redirect: "follow",
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `BLS ${eventName} SCHEDULE HTTP ${response.status}`
+    );
+  }
+
+  const html = await response.text();
+
+  return parseSchedulePage(
+    html,
+    eventName,
+    now
   );
 }
 
@@ -225,43 +274,46 @@ async function loadCalendar(
   if (
     cached &&
     Array.isArray(cached.events) &&
+    cached.events.length >= 2 &&
     Number.isFinite(cached.fetchedAt) &&
+    cached.fetchedAt <= now &&
     now - cached.fetchedAt <
       CACHE_TTL_SECONDS * 1000
   ) {
     return cached.events;
   }
 
-  const response = await fetch(CALENDAR_URL, {
-    headers: {
-      Accept: "text/calendar,text/plain;q=0.9,*/*;q=0.8"
-    },
-    signal: AbortSignal.timeout(12000)
-  });
+  // Both official sources must be verified.
+  // If either fails, no signals are permitted.
+  const [cpiEvents, nfpEvents] =
+    await Promise.all([
+      fetchSchedule(
+        CPI_URL,
+        "CPI",
+        now
+      ),
+      fetchSchedule(
+        NFP_URL,
+        "NFP / EMPLOYMENT SITUATION",
+        now
+      )
+    ]);
 
-  if (!response.ok) {
-    throw new Error(
-      `BLS CALENDAR HTTP ${response.status}`
-    );
-  }
-
-  const body = await response.text();
+  const events = [
+    ...cpiEvents,
+    ...nfpEvents
+  ].sort(
+    (a, b) => a.timestamp - b.timestamp
+  );
 
   if (
-    body.length < 100 ||
-    !body.includes("BEGIN:VCALENDAR") ||
-    !body.includes("END:VCALENDAR")
+    !events.some(e => e.name === "CPI") ||
+    !events.some(
+      e => e.name === "NFP / EMPLOYMENT SITUATION"
+    )
   ) {
     throw new Error(
-      "BLS CALENDAR INVALID OR EMPTY"
-    );
-  }
-
-  const events = parseCalendar(body, now);
-
-  if (events.length === 0) {
-    throw new Error(
-      "BLS CALENDAR HAS NO VERIFIED CPI/NFP EVENTS"
+      "BLS CPI/NFP CALENDAR VERIFICATION FAILED"
     );
   }
 
