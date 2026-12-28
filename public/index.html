@@ -360,6 +360,7 @@ function enterSystem(){
   $("app").classList.add("visible");
   try{sessionStorage.setItem("elitepipsEntered","yes")}catch(e){}
   loadData();
+  startAutoRefresh();
 }
 
 function showPage(page){
@@ -420,7 +421,21 @@ function updateSignal(result){
   }
 }
 
+let autoRefreshTimer=null;
+let dataLoadInProgress=false;
+
+function startAutoRefresh(){
+  if(autoRefreshTimer!==null)return;
+  autoRefreshTimer=setInterval(()=>{
+    if(document.visibilityState==="visible" && $("app").classList.contains("visible")){
+      loadData();
+    }
+  },10000);
+}
+
 async function loadData(){
+  if(dataLoadInProgress)return;
+  dataLoadInProgress=true;
   const button=$("refreshButton");
   button.disabled=true;
   button.textContent="↻ LOADING...";
@@ -462,6 +477,7 @@ async function loadData(){
   $("lastUpdate").textContent="Last checked: "+new Date().toLocaleString("sq-AL");
   button.disabled=false;
   button.textContent="↻ REFRESH";
+  dataLoadInProgress=false;
 }
 
 createWallpaper();
@@ -471,6 +487,7 @@ try{
     $("intro").classList.add("hide");
     $("app").classList.add("visible");
     loadData();
+    startAutoRefresh();
   }
 }catch(e){}
 </script>
