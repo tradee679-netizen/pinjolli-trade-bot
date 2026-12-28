@@ -262,8 +262,11 @@ function detectSweepAndBOS(
   candles: Candle[]
 ): SweepDetection {
   const latest = candles.length - 1;
-  let reclaimedSweeps = 0;
+  let bullishReclaims = 0;
+  let bearishReclaims = 0;
+  let rejectedBySweepCandleColor = 0;
   let directionalSweeps = 0;
+  let bosChecks = 0;
   let bosCandidates = 0;
   let staleBos = 0;
   let invalidatedBos = 0;
@@ -334,9 +337,8 @@ function detectSweepAndBOS(
       sweep.high > liquidityHigh &&
       sweep.close < liquidityHigh;
 
-    if (bullishReclaim || bearishReclaim) {
-      reclaimedSweeps++;
-    }
+    if (bullishReclaim) bullishReclaims++;
+    if (bearishReclaim) bearishReclaims++;
 
     const bullishSweep =
       bullishReclaim && isBullish(sweep);
@@ -345,6 +347,9 @@ function detectSweepAndBOS(
       bearishReclaim && isBearish(sweep);
 
     if (!bullishSweep && !bearishSweep) {
+      if (bullishReclaim || bearishReclaim) {
+        rejectedBySweepCandleColor++;
+      }
       continue;
     }
 
@@ -369,6 +374,7 @@ function detectSweepAndBOS(
       bosIndex++
     ) {
       const bos = candles[bosIndex];
+      bosChecks++;
 
       const confirmed =
         direction === "BUY"
@@ -446,13 +452,17 @@ function detectSweepAndBOS(
   return {
     setup: null,
     diagnostics: [
-      `RECLAIMS=${reclaimedSweeps}`,
+      `BULL_RECLAIMS=${bullishReclaims}`,
+      `BEAR_RECLAIMS=${bearishReclaims}`,
+      `COLOR_REJECTS=${rejectedBySweepCandleColor}`,
       `DIRECTIONAL_SWEEPS=${directionalSweeps}`,
+      `BOS_CHECKS=${bosChecks}`,
       `BOS_CANDIDATES=${bosCandidates}`,
       `STALE_BOS=${staleBos}`,
       `INVALIDATED_BOS=${invalidatedBos}`,
-      `MAX_SWEEP_AGE=${CONFIG.MAX_SWEEP_AGE}`,
-      `MAX_BOS_AGE=${CONFIG.MAX_BOS_AGE}`
+      `SWEEP_AGE_LIMIT=${CONFIG.MAX_SWEEP_AGE}`,
+      `BOS_AGE_LIMIT=${CONFIG.MAX_BOS_AGE}`,
+      `BOS_DELAY_LIMIT=${CONFIG.MAX_BOS_DELAY}`
     ].join(" | ")
   };
 }
