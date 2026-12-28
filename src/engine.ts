@@ -351,10 +351,10 @@ function detectSweepAndBOS(
     if (bearishReclaim) bearishReclaims++;
 
     const bullishSweep =
-      bullishReclaim && closeLocation >= 0.60;
+      bullishReclaim && closeLocation >= 0.50;
 
     const bearishSweep =
-      bearishReclaim && closeLocation <= 0.40;
+      bearishReclaim && closeLocation <= 0.50;
 
     if (!bullishSweep && !bearishSweep) {
       if (bullishReclaim || bearishReclaim) {
@@ -386,12 +386,17 @@ function detectSweepAndBOS(
       const bos = candles[bosIndex];
       bosChecks++;
 
+      const previousClose = candles[bosIndex - 1].close;
+
+      // Confirm a genuine candle-close break of the internal structure.
+      // Candle body color is not a reliable BOS requirement; M5 displacement
+      // and FVG rejection provide the subsequent momentum confirmation.
       const confirmed =
         direction === "BUY"
-          ? bos.close > structureLevel &&
-            isBullish(bos)
-          : bos.close < structureLevel &&
-            isBearish(bos);
+          ? previousClose <= structureLevel &&
+            bos.close > structureLevel
+          : previousClose >= structureLevel &&
+            bos.close < structureLevel;
 
       if (!confirmed) continue;
 
