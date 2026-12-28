@@ -253,10 +253,23 @@ function checkFreshness(
  * 3. Reject old BOS.
  * 4. Reject invalidated structure.
  */
+interface SweepDetection {
+  setup: SweepSetup | null;
+  diagnostics: string;
+}
+
 function detectSweepAndBOS(
   candles: Candle[]
-): SweepSetup | null {
+): SweepDetection {
   const latest = candles.length - 1;
+  let bullishReclaims = 0;
+  let bearishReclaims = 0;
+  let rejectedBySweepCandleColor = 0;
+  let directionalSweeps = 0;
+  let bosChecks = 0;
+  let bosCandidates = 0;
+  let staleBos = 0;
+  let invalidatedBos = 0;
 
   const firstSweep = Math.max(
     CONFIG.SWEEP_LOOKBACK +
@@ -316,19 +329,31 @@ function detectSweepAndBOS(
       0.000001
     );
 
-    const bullishSweep =
+    const bullishReclaim =
       sweep.low < liquidityLow &&
-      sweep.close > liquidityLow &&
-      isBullish(sweep);
+      sweep.close > liquidityLow;
+
+    const bearishReclaim =
+      sweep.high > liquidityHigh &&
+      sweep.close < liquidityHigh;
+
+    if (bullishReclaim) bullishReclaims++;
+    if (bearishReclaim) bearishReclaims++;
+
+    const bullishSweep =
+      bullishReclaim && isBullish(sweep);
 
     const bearishSweep =
-      sweep.high > liquidityHigh &&
-      sweep.close < liquidityHigh &&
-      isBearish(sweep);
+      bearishReclaim && isBearish(sweep);
 
     if (!bullishSweep && !bearishSweep) {
+      if (bullishReclaim || bearishReclaim) {
+        rejectedBySweepCandleColor++;
+      }
       continue;
     }
+
+    directionalSweeps++;
 
     const direction: Direction =
       bullishSweep ? "BUY" : "SELL";
@@ -349,6 +374,7 @@ function detectSweepAndBOS(
       bosIndex++
     ) {
       const bos = candles[bosIndex];
+      bosChecks++;
 
       const confirmed =
         direction === "BUY"
@@ -359,10 +385,13 @@ function detectSweepAndBOS(
 
       if (!confirmed) continue;
 
+      bosCandidates++;
+
       if (
         latest - bosIndex >
         CONFIG.MAX_BOS_AGE
       ) {
+        staleBos++;
         continue;
       }
 
@@ -374,6 +403,7 @@ function detectSweepAndBOS(
           : latestClose < structureLevel;
 
       if (!structureStillValid) {
+        invalidatedBos++;
         continue;
       }
 
@@ -402,21 +432,39 @@ function detectSweepAndBOS(
       );
 
       return {
-        direction,
-        sweepIndex,
-        bosIndex,
-        structureLevel,
-        extreme:
-          direction === "BUY"
-            ? sweep.low
-            : sweep.high,
-        sweepQuality,
-        bosStrength
+        setup: {
+          direction,
+          sweepIndex,
+          bosIndex,
+          structureLevel,
+          extreme:
+            direction === "BUY"
+              ? sweep.low
+              : sweep.high,
+          sweepQuality,
+          bosStrength
+        },
+        diagnostics: "M15 SWEEP/BOS CONFIRMED"
       };
     }
   }
 
-  return null;
+  return {
+    setup: null,
+    diagnostics: [
+      `BULL_RECLAIMS=${bullishReclaims}`,
+      `BEAR_RECLAIMS=${bearishReclaims}`,
+      `COLOR_REJECTS=${rejectedBySweepCandleColor}`,
+      `DIRECTIONAL_SWEEPS=${directionalSweeps}`,
+      `BOS_CHECKS=${bosChecks}`,
+      `BOS_CANDIDATES=${bosCandidates}`,
+      `STALE_BOS=${staleBos}`,
+      `INVALIDATED_BOS=${invalidatedBos}`,
+      `SWEEP_AGE_LIMIT=${CONFIG.MAX_SWEEP_AGE}`,
+      `BOS_AGE_LIMIT=${CONFIG.MAX_BOS_AGE}`,
+      `BOS_DELAY_LIMIT=${CONFIG.MAX_BOS_DELAY}`
+    ].join(" | ")
+  };
 }
 
 /**
@@ -816,11 +864,12 @@ export function generateSignal(input: {
     );
   }
 
-  const sweep = detectSweepAndBOS(m15);
+  const sweepDetection = detectSweepAndBOS(m15);
+  const sweep = sweepDetection.setup;
 
   if (!sweep) {
     return wait(
-      "WAITING FOR FRESH M15 SWEEP + CONFIRMED BOS"
+      `WAITING FOR FRESH M15 SWEEP + CONFIRMED BOS | ${sweepDetection.diagnostics}`
     );
   }
 
