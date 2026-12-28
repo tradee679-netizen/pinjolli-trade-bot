@@ -1006,7 +1006,7 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 5.3",
+      "QUANTUM GOLD INTELLIGENCE 5.4",
       "H1 STRUCTURED REGIME DIRECTION",
       "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
@@ -1036,7 +1036,7 @@ export function generateSignal(input: {
   return {
     status: "SIGNAL",
     reason:
-      "QUANTUM GOLD 5.3 SETUP CONFIRMED",
+      "QUANTUM GOLD 5.4 SETUP CONFIRMED",
     signal
   };
 }
