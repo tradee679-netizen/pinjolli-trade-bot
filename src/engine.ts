@@ -973,13 +973,37 @@ export function generateSignal(input: {
   const roundedSL =
     Number(stopLoss.toFixed(2));
 
-  const roundedTP1 =
-    Number(takeProfit1.toFixed(2));
+  // Recalculate targets from the final rounded entry and stop.
+  // This keeps the published R-multiples consistent with the
+  // exact prices that are sent to Discord and copied into MT5.
+  const roundedRisk = Math.abs(
+    roundedEntry - roundedSL
+  );
 
-  const roundedTP2 =
-    Number(takeProfit2.toFixed(2));
+  if (!valid(roundedRisk) || roundedRisk <= 0) {
+    return wait("ROUNDED RISK DISTANCE INVALID");
+  }
+
+  const roundedTP1 = Number((
+    sweep.direction === "BUY"
+      ? roundedEntry + roundedRisk * CONFIG.TP1_R
+      : roundedEntry - roundedRisk * CONFIG.TP1_R
+  ).toFixed(2));
+
+  const roundedTP2 = Number((
+    sweep.direction === "BUY"
+      ? roundedEntry + roundedRisk * CONFIG.TP2_R
+      : roundedEntry - roundedRisk * CONFIG.TP2_R
+  ).toFixed(2));
+
+  const roundedRiskReward = Number((
+    Math.abs(roundedTP2 - roundedEntry) / roundedRisk
+  ).toFixed(2));
 
   if (
+    !valid(roundedTP1) ||
+    !valid(roundedTP2) ||
+    !valid(roundedRiskReward) ||
     (sweep.direction === "BUY" &&
       !(roundedSL < roundedEntry &&
         roundedEntry < roundedTP1 &&
@@ -1002,7 +1026,7 @@ export function generateSignal(input: {
     stopLoss: roundedSL,
     takeProfit1: roundedTP1,
     takeProfit2: roundedTP2,
-    riskReward: CONFIG.TP2_R,
+    riskReward: roundedRiskReward,
     score,
     timeframe: "M5",
     strategy: [
