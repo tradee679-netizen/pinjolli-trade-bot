@@ -984,7 +984,7 @@ export function generateSignal(input: {
       !(roundedSL < roundedEntry &&
         roundedEntry < roundedTP1 &&
         roundedTP1 < roundedTP2)) ||
-    (sweep.direction === "SELL' &&
+    (sweep.direction === "SELL" &&
       !(roundedSL > roundedEntry &&
         roundedEntry > roundedTP1 &&
         roundedTP1 > roundedTP2))
