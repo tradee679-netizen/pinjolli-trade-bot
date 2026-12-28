@@ -238,11 +238,25 @@ async function fetchCandles(
   const now = Math.floor(Date.now() / 1000);
   const unique = new Map<number, Candle>();
 
+  const timeframeSeconds: Record<Timeframe, number> = {
+    "1h": 3600,
+    "15m": 900,
+    "5m": 300
+  };
+
   for (const row of rows) {
     const candle = parseCandle(row);
 
     if (!candle || candle.isOpen) continue;
     if (candle.timestamp > now + 60) continue;
+
+    // Biquote may omit isOpen on some responses. Never feed a
+    // still-forming candle into the closed-candle strategy.
+    if (
+      candle.timestamp + timeframeSeconds[timeframe] > now
+    ) {
+      continue;
+    }
 
     unique.set(candle.timestamp, candle);
   }
