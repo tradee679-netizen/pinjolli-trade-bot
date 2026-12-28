@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - H1 REGIME ENGINE 5.2
+ * QUANTUM GOLD - H1 REGIME ENGINE 5.4
  *
  * H1: Market regime and directional bias
  * Strong trend: 4/4 directional votes.
