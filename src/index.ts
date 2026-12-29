@@ -6,7 +6,7 @@
  * M15: Liquidity Sweep + Confirmed BOS
  * M5: Displacement + FVG + Retest + Rejection
  *
- * CPI / NFP NEWS FILTER DISABLED
+ * Live USD high-impact economic calendar
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
  *
@@ -85,6 +85,17 @@ interface PendingDiscordRecord {
   fingerprint: string;
   signal: Signal;
   createdAt: string;
+}
+
+interface TradeOutcome {
+  id: string;
+  signalCreatedAt: number;
+  direction: "BUY" | "SELL";
+  entry: number;
+  result: "WIN" | "LOSS" | "BREAKEVEN";
+  realizedPnl: number;
+  closedAt: string;
+  recordedAt: string;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -369,16 +380,41 @@ async function saveAnalysis(
   );
 }
 
+async function getTradeOutcomes(env: Env): Promise<TradeOutcome[]> {
+  const ids = await env.SIGNAL_KV.get<string[]>("elite:trade-outcomes:index", "json") || [];
+  const outcomes: TradeOutcome[] = [];
+  for (const id of ids) {
+    const item = await env.SIGNAL_KV.get<TradeOutcome>(`elite:trade-outcome:${id}`, "json");
+    if (item) outcomes.push(item);
+  }
+  return outcomes.sort((a, b) => Date.parse(a.closedAt) - Date.parse(b.closedAt));
+}
+
 async function getPerformanceSummary(env: Env) {
-  const [analysis, signals] = await Promise.all([
+  const [analysis, signals, outcomes] = await Promise.all([
     getAnalysisHistory(env),
-    env.SIGNAL_KV.get<Signal[]>("elite:signals:history", "json")
+    env.SIGNAL_KV.get<Signal[]>("elite:signals:history", "json"),
+    getTradeOutcomes(env)
   ]);
 
   const signalCount = signals?.length ?? 0;
   const signalAnalyses = analysis.filter(item => item.status === "SIGNAL").length;
   const waitCount = analysis.filter(item => item.status === "WAIT").length;
   const errorCount = analysis.filter(item => item.status === "ERROR").length;
+  const wins = outcomes.filter(item => item.result === "WIN").length;
+  const losses = outcomes.filter(item => item.result === "LOSS").length;
+  const breakeven = outcomes.filter(item => item.result === "BREAKEVEN").length;
+  const grossProfit = outcomes.filter(item => item.realizedPnl > 0).reduce((sum, item) => sum + item.realizedPnl, 0);
+  const grossLoss = Math.abs(outcomes.filter(item => item.realizedPnl < 0).reduce((sum, item) => sum + item.realizedPnl, 0));
+  const realizedPnl = outcomes.reduce((sum, item) => sum + item.realizedPnl, 0);
+  let equity = 0;
+  let peak = 0;
+  let maxDrawdown = 0;
+  for (const item of outcomes) {
+    equity += item.realizedPnl;
+    peak = Math.max(peak, equity);
+    maxDrawdown = Math.max(maxDrawdown, peak - equity);
+  }
 
   return {
     symbol: CONFIG.SYMBOL,
@@ -395,12 +431,66 @@ async function getPerformanceSummary(env: Env) {
     latestSignalAt: signals?.[0]?.createdAt
       ? new Date(signals[0].createdAt * 1000).toISOString()
       : null,
-    winRatePercent: null,
-    realizedPnl: null,
-    note: "Signal and analysis counts only. Win rate and realized P/L require verified MT5 trade outcomes."
+    closedTrades: outcomes.length,
+    wins,
+    losses,
+    breakeven,
+    winRatePercent: outcomes.length
+      ? Number((wins / outcomes.length * 100).toFixed(1))
+      : null,
+    realizedPnl: Number(realizedPnl.toFixed(2)),
+    grossProfit: Number(grossProfit.toFixed(2)),
+    grossLoss: Number(grossLoss.toFixed(2)),
+    profitFactor: grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : null,
+    maxDrawdown: Number(maxDrawdown.toFixed(2)),
+    outcomeSource: "MANUALLY RECORDED MT5 CLOSED TRADES",
+    note: "Performance is based only on closed MT5 outcomes explicitly recorded through the protected API. It is not automatically synchronized with the broker."
   };
 }
 
+async function recordTradeOutcome(env: Env, body: unknown): Promise<Response> {
+  if (!body || typeof body !== "object") return json({ error: "INVALID JSON BODY" }, 400);
+  const input = body as Record<string, unknown>;
+  const signalCreatedAt = Number(input.signalCreatedAt);
+  const realizedPnl = Number(input.realizedPnl);
+  const result = input.result;
+  const closedAtInput = typeof input.closedAt === "string" ? input.closedAt : "";
+  const closedAt = closedAtInput ? new Date(closedAtInput) : new Date();
+
+  if (!Number.isFinite(signalCreatedAt) || signalCreatedAt <= 0 ||
+      !Number.isFinite(realizedPnl) ||
+      !["WIN", "LOSS", "BREAKEVEN"].includes(String(result)) ||
+      !Number.isFinite(closedAt.getTime())) {
+    return json({ error: "REQUIRED: signalCreatedAt, result (WIN|LOSS|BREAKEVEN), realizedPnl, optional ISO closedAt" }, 400);
+  }
+  if ((result === "WIN" && realizedPnl <= 0) ||
+      (result === "LOSS" && realizedPnl >= 0) ||
+      (result === "BREAKEVEN" && realizedPnl !== 0)) {
+    return json({ error: "RESULT MUST MATCH THE SIGN OF NET REALIZED PNL" }, 400);
+  }
+
+  const signals = await env.SIGNAL_KV.get<Signal[]>("elite:signals:history", "json") || [];
+  const signal = signals.find(item => item.createdAt === signalCreatedAt);
+  if (!signal) return json({ error: "SIGNAL NOT FOUND IN STORED XAUUSD HISTORY" }, 404);
+
+  const id = `${signal.createdAt}-${signal.direction}-${signal.entry.toFixed(2)}`;
+  const outcome: TradeOutcome = {
+    id,
+    signalCreatedAt: signal.createdAt,
+    direction: signal.direction,
+    entry: signal.entry,
+    result: result as TradeOutcome["result"],
+    realizedPnl: Number(realizedPnl.toFixed(2)),
+    closedAt: closedAt.toISOString(),
+    recordedAt: new Date().toISOString()
+  };
+  const indexKey = "elite:trade-outcomes:index";
+  const existing = await env.SIGNAL_KV.get<string[]>(indexKey, "json") || [];
+  const ids = [id, ...existing.filter(value => value !== id)].slice(0, 500);
+  await env.SIGNAL_KV.put(`elite:trade-outcome:${id}`, JSON.stringify(outcome));
+  await env.SIGNAL_KV.put(indexKey, JSON.stringify(ids));
+  return json({ status: "RECORDED", outcome }, 201);
+}
 async function getAnalysisHistory(
   env: Env
 ): Promise<AnalysisRecord[]> {
@@ -1005,6 +1095,20 @@ async function handleRequest(
 
   if (path === "/api/performance") {
     return json(await getPerformanceSummary(env));
+  }
+
+  if (path === "/api/trade-outcome" && request.method === "POST") {
+    const authorization = request.headers.get("Authorization");
+    if (!env.ADMIN_TOKEN || authorization !== `Bearer ${env.ADMIN_TOKEN}`) {
+      return json({ error: "UNAUTHORIZED" }, 401);
+    }
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "INVALID JSON BODY" }, 400);
+    }
+    return recordTradeOutcome(env, body);
   }
 
   if (path === "/api/run" && request.method === "POST") {
