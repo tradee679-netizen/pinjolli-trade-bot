@@ -656,13 +656,50 @@ function findFVG(
   return null;
 }
 
+/**
+ * M15 order-block confluence:
+ * the last opposing candle before the confirmed BOS is treated as
+ * the candidate block. It is a scoring confluence, never a hard gate,
+ * so a valid sweep/BOS/FVG setup is not discarded solely for lacking it.
+ */
+function hasOrderBlockConfluence(
+  candles: Candle[],
+  direction: Direction,
+  bosIndex: number,
+  entry: number,
+  tolerance: number
+): boolean {
+  const first = Math.max(1, bosIndex - 6);
+
+  for (let i = bosIndex - 1; i >= first; i--) {
+    const candidate = candles[i];
+    const opposing =
+      direction === "BUY"
+        ? isBearish(candidate)
+        : isBullish(candidate);
+
+    if (!opposing) continue;
+
+    const zoneLow = candidate.low;
+    const zoneHigh = candidate.high;
+
+    return (
+      entry >= zoneLow - tolerance &&
+      entry <= zoneHigh + tolerance
+    );
+  }
+
+  return false;
+}
+
 function calculateScore(
   regimeConfidence: number,
   sweep: SweepSetup,
   m5: Candle[],
   zone: FVGSetup,
   currentATR: number,
-  spread: number
+  spread: number,
+  orderBlockConfluence: boolean
 ): number {
   const displacement =
     m5[zone.displacementIndex];
@@ -733,7 +770,8 @@ function calculateScore(
     fvgPoints +
     rejectionPoints +
     freshnessPoints +
-    spreadPoints;
+    spreadPoints +
+    (orderBlockConfluence ? 6 : 0);
 
   return Math.max(
     0,
@@ -1006,13 +1044,22 @@ export function generateSignal(input: {
       ? entry + risk * CONFIG.TP2_R
       : entry - risk * CONFIG.TP2_R;
 
+  const orderBlockConfluence = hasOrderBlockConfluence(
+    m15,
+    sweep.direction,
+    sweep.bosIndex,
+    entry,
+    currentATR * 0.20
+  );
+
   const score = calculateScore(
     regime.confidence,
     sweep,
     m5,
     zone,
     currentATR,
-    input.spread
+    input.spread,
+    orderBlockConfluence
   );
 
   if (score < CONFIG.MIN_SCORE) {
@@ -1096,13 +1143,17 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 5.4",
+      "QUANTUM GOLD INTELLIGENCE 5.5",
       "H1 STRUCTURED REGIME DIRECTION",
       "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
       "M15 EXTERNAL LIQUIDITY SWEEP",
       "M15 FRESH SWEEP VALIDATION",
       "M15 CONFIRMED BREAK OF STRUCTURE",
+      "M15 ORDER BLOCK CONFLUENCE ANALYSIS",
+      orderBlockConfluence
+        ? "M15 ORDER BLOCK ENTRY CONFLUENCE CONFIRMED"
+        : "M15 ORDER BLOCK CHECKED - NO ENTRY CONFLUENCE",
       "M15 BOS MAXIMUM AGE VALIDATION",
       "M15 STRUCTURE CONTINUATION VALIDATION",
       "M5 POST-BOS DISPLACEMENT",
@@ -1126,7 +1177,9 @@ export function generateSignal(input: {
   return {
     status: "SIGNAL",
     reason:
-      "QUANTUM GOLD 5.4 SETUP CONFIRMED",
+      orderBlockConfluence
+        ? "QUANTUM GOLD 5.5 SETUP CONFIRMED - ORDER BLOCK CONFLUENCE"
+        : "QUANTUM GOLD 5.5 SETUP CONFIRMED - CORE SMC CONFIRMED",
     signal
   };
 }
