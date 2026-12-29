@@ -1,6 +1,6 @@
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 5.4
+ * QUANTUM GOLD - INTELLIGENCE 6.0
  *
  * H1: Structured Market Regime
  * M15: Liquidity Sweep + Confirmed BOS
@@ -41,7 +41,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 5.5",
+  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 6.0",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
