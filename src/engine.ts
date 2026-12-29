@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE ENGINE 5.4
+ * QUANTUM GOLD - INTELLIGENCE ENGINE 6.0
  *
  * H1: Structured market regime + directional bias
  * M15: Fresh liquidity sweep + confirmed BOS
@@ -44,6 +44,15 @@ export interface Signal {
   score: number;
   timeframe: "M5";
   strategy: string[];
+  managementPlan?: {
+    maxRiskPercent: number;
+    breakEvenAtR: number;
+    partialCloseAtTP1Percent: number;
+    trailingStartAtR: number;
+    trailingDistanceATR: number;
+    atrAtSignal: number;
+    execution: "MANUAL MT5 ONLY";
+  };
   createdAt: number;
 }
 
@@ -1143,7 +1152,7 @@ export function generateSignal(input: {
     score,
     timeframe: "M5",
     strategy: [
-      "QUANTUM GOLD INTELLIGENCE 5.5",
+      "QUANTUM GOLD INTELLIGENCE 6.0",
       "H1 STRUCTURED REGIME DIRECTION",
       "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
@@ -1169,8 +1178,21 @@ export function generateSignal(input: {
       "TP2 4R",
       "ROUNDED PRICE ORDER VALIDATION",
       "SPREAD AND DATA FRESHNESS PROTECTION",
+      "SMART EXIT: BREAK-EVEN AT 1R",
+      "SMART EXIT: 50% PARTIAL AT TP1",
+      "SMART EXIT: ATR TRAILING AFTER 2R",
+      "MAX SUGGESTED ACCOUNT RISK 0.5%",
       "MANUAL MT5 EXECUTION ONLY"
     ],
+    managementPlan: {
+      maxRiskPercent: 0.5,
+      breakEvenAtR: 1,
+      partialCloseAtTP1Percent: 50,
+      trailingStartAtR: 2,
+      trailingDistanceATR: 1,
+      atrAtSignal: Number(currentATR.toFixed(2)),
+      execution: "MANUAL MT5 ONLY"
+    },
     createdAt: now
   };
 
@@ -1178,8 +1200,8 @@ export function generateSignal(input: {
     status: "SIGNAL",
     reason:
       orderBlockConfluence
-        ? "QUANTUM GOLD 5.5 SETUP CONFIRMED - ORDER BLOCK CONFLUENCE"
-        : "QUANTUM GOLD 5.5 SETUP CONFIRMED - CORE SMC CONFIRMED",
+        ? "QUANTUM GOLD 6.0 SETUP CONFIRMED - ORDER BLOCK CONFLUENCE"
+        : "QUANTUM GOLD 6.0 SETUP CONFIRMED - CORE SMC CONFIRMED",
     signal
   };
 }

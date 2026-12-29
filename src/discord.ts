@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS PRO
- * DISCORD NOTIFICATION SYSTEM 5.4
+ * DISCORD NOTIFICATION SYSTEM 6.0
  *
  * XAUUSD
  * MANUAL MT5 ONLY
@@ -166,12 +166,12 @@ function formatSignal(signal: Signal) {
     },
     embeds: [
       {
-        title: "🥇 ELITEPIPS — GOLD SIGNAL 5.4",
+        title: "🥇 ELITEPIPS — GOLD SIGNAL 6.0",
 
         description: [
           `📊 **INSTRUMENT:** ${signal.symbol}`,
           `${isBuy ? "🟢" : "🔴"} **DIRECTION:** ${signal.direction}`,
-          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 5.4"
+          "⚙️ **ENGINE:** QUANTUM GOLD INTELLIGENCE 6.0"
         ].join("\n"),
 
         color,
@@ -203,6 +203,17 @@ function formatSignal(signal: Signal) {
             inline: true
           },
           {
+            name: "🛡️ SMART EXIT PLAN",
+            value: [
+              `Risk cap: \`${signal.managementPlan?.maxRiskPercent ?? 0.5}%\``,
+              `Break-even: \`${signal.managementPlan?.breakEvenAtR ?? 1}R\``,
+              `Partial at TP1: \`${signal.managementPlan?.partialCloseAtTP1Percent ?? 50}%\``,
+              `ATR trail from: \`${signal.managementPlan?.trailingStartAtR ?? 2}R\``,
+              "Manual MT5 management only"
+            ].join("\n"),
+            inline: false
+          },
+          {
             name: "⏱️ TIMEFRAME",
             value: `\`${signal.timeframe}\``,
             inline: true
@@ -225,7 +236,7 @@ function formatSignal(signal: Signal) {
         ],
 
         footer: {
-          text: "ELITEPIPS PRO • QUANTUM GOLD 5.4 • NO AUTO TRADING • NO GUARANTEED PROFITS"
+          text: "ELITEPIPS PRO • QUANTUM GOLD 6.0 • NO AUTO TRADING • NO GUARANTEED PROFITS"
         },
 
         timestamp: new Date(
@@ -288,7 +299,7 @@ export async function sendDiscordSignal(
 
     return {
       success: true,
-      message: "ELITEPIPS 5.4 SIGNAL SENT SUCCESSFULLY"
+      message: "ELITEPIPS 6.0 SIGNAL SENT SUCCESSFULLY"
     };
   } catch (error) {
     return {

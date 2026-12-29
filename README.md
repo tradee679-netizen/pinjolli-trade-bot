@@ -30,6 +30,7 @@ Environment variables:
 - `DISCORD_WEBHOOK_URL`
 - `ADMIN_TOKEN` (required for the protected manual run endpoint)
 - `BIQUOTE_BASE_URL` (optional; defaults to `https://biquote.io/api`)
+- `TRADING_ECONOMICS_API_KEY` (required to activate live CPI/NFP/FOMC and other high-impact USD calendar protection)
 
 ## Deploy
 
@@ -46,10 +47,12 @@ Environment variables:
 - `GET /api/history` — recent generated signals.
 - `GET /api/analysis-history` — recent SIGNAL/WAIT/ERROR analysis records.
 - `GET /api/performance` — recorded signal/analysis counts and signal rate; win rate and realized P/L remain unavailable until MT5 outcomes are verified.
-- `GET /api/news` — compatibility endpoint; CPI/NFP filter is disabled.
+- `GET /api/news` — live high-impact USD economic calendar and current protection-window status.
+- `POST /api/trade-outcome` — protected manual recording of a closed MT5 outcome; requires `Authorization: Bearer <ADMIN_TOKEN>` and JSON `{ signalCreatedAt, result, realizedPnl, closedAt? }`.
+- `/api/performance` — includes verified-by-user MT5 outcomes, win rate, net realized P/L, profit factor and max drawdown once outcomes are recorded.
 - `POST /api/run` — protected manual engine run; requires `Authorization: Bearer <ADMIN_TOKEN>`.
 
-The `performance` endpoint reports system-record counts, not profitability or verified trade outcomes. The `discord` field in `/health` confirms that a webhook value is configured; it does not independently prove that a recent Discord message was delivered.
+Performance trade metrics are calculated only from closed MT5 outcomes manually recorded through the protected endpoint. They are not automatically synchronized with a broker. The `discord` field in `/health` confirms that a webhook value is configured; it does not independently prove that a recent Discord message was delivered. The news filter is only active after `TRADING_ECONOMICS_API_KEY` is configured and `/api/news` reports `ACTIVE`.
 
 ## iPhone dashboard
 
