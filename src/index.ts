@@ -39,7 +39,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 5.4",
+  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 5.5",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
@@ -365,6 +365,38 @@ async function saveAnalysis(
     indexKey,
     JSON.stringify(updated)
   );
+}
+
+async function getPerformanceSummary(env: Env) {
+  const [analysis, signals] = await Promise.all([
+    getAnalysisHistory(env),
+    env.SIGNAL_KV.get<Signal[]>("elite:signals:history", "json")
+  ]);
+
+  const signalCount = signals?.length ?? 0;
+  const signalAnalyses = analysis.filter(item => item.status === "SIGNAL").length;
+  const waitCount = analysis.filter(item => item.status === "WAIT").length;
+  const errorCount = analysis.filter(item => item.status === "ERROR").length;
+
+  return {
+    symbol: CONFIG.SYMBOL,
+    mode: "MANUAL MT5",
+    recordedAnalyses: analysis.length,
+    recordedSignals: signalCount,
+    signalAnalyses,
+    waitAnalyses: waitCount,
+    errorAnalyses: errorCount,
+    signalRatePercent: analysis.length
+      ? Number((signalAnalyses / analysis.length * 100).toFixed(1))
+      : null,
+    latestAnalysisAt: analysis[0]?.timestamp ?? null,
+    latestSignalAt: signals?.[0]?.createdAt
+      ? new Date(signals[0].createdAt * 1000).toISOString()
+      : null,
+    winRatePercent: null,
+    realizedPnl: null,
+    note: "Signal and analysis counts only. Win rate and realized P/L require verified MT5 trade outcomes."
+  };
 }
 
 async function getAnalysisHistory(
@@ -927,6 +959,10 @@ async function handleRequest(
 
   if (path === "/api/analysis-history") {
     return json(await getAnalysisHistory(env));
+  }
+
+  if (path === "/api/performance") {
+    return json(await getPerformanceSummary(env));
   }
 
   if (path === "/api/run" && request.method === "POST") {
