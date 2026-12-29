@@ -8,7 +8,7 @@ Cloudflare Worker and static dashboard for XAUUSD market analysis.
 - Execution: MANUAL MT5 only. The system does not place trades.
 - Market-data provider: Biquote HTTP API.
 - Timeframes: H1, M15, M5.
-- Strategy: H1 market regime, M15 liquidity sweep and confirmed BOS, M5 displacement/FVG/retest.
+- Strategy: H1 market regime, M15 liquidity sweep/BOS and order-block confluence scoring, M5 displacement/FVG/retest.
 - Notifications: Discord webhook with retry queue.
 - Storage: Cloudflare KV and Durable Object duplicate protection.
 - Scheduled analysis: Cloudflare Cron once per minute.
@@ -45,10 +45,11 @@ Environment variables:
 - `GET /api/signal` — latest stored analysis result.
 - `GET /api/history` — recent generated signals.
 - `GET /api/analysis-history` — recent SIGNAL/WAIT/ERROR analysis records.
+- `GET /api/performance` — recorded signal/analysis counts and signal rate; win rate and realized P/L remain unavailable until MT5 outcomes are verified.
 - `GET /api/news` — compatibility endpoint; CPI/NFP filter is disabled.
 - `POST /api/run` — protected manual engine run; requires `Authorization: Bearer <ADMIN_TOKEN>`.
 
-The `discord` field in `/health` confirms that a webhook value is configured; it does not independently prove that a recent Discord message was delivered.
+The `performance` endpoint reports system-record counts, not profitability or verified trade outcomes. The `discord` field in `/health` confirms that a webhook value is configured; it does not independently prove that a recent Discord message was delivered.
 
 ## iPhone dashboard
 
