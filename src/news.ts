@@ -11,6 +11,7 @@ interface CalendarEvent {
   Importance?: number | string;
   Currency?: string;
   Country?: string;
+  DateSpan?: string;
 }
 
 export interface EconomicNewsSnapshot {
@@ -26,6 +27,7 @@ export interface EconomicNewsSnapshot {
     importance: number;
     minutesToEvent: number;
     protectionWindow: string;
+    dateSpan: string;
   }>;
 }
 
@@ -110,14 +112,19 @@ export async function getEconomicNewsStatus(
         const major = isMajorEvent(event);
         const before = major ? 30 : 15;
         const after = major ? 20 : 10;
+        const dateSpan = String(event.DateSpan ?? "0");
+        const estimatedTime = dateSpan !== "0";
+        const sameUtcDay = Number.isFinite(timestamp) &&
+          new Date(timestamp).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
         return {
           event: event.Event || event.Category || "USD high-impact release",
           category: event.Category || "Economic release",
           time: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : "",
           importance: Number(event.Importance ?? 3),
           minutesToEvent: minutes,
-          protectionWindow: `${before}m before / ${after}m after`,
-          blocked: Number.isFinite(timestamp) && minutes >= -after && minutes <= before
+          dateSpan,
+          protectionWindow: estimatedTime ? "ALL DAY - ESTIMATED RELEASE TIME" : `${before}m before / ${after}m after`,
+          blocked: Number.isFinite(timestamp) && (estimatedTime ? sameUtcDay : minutes >= -after && minutes <= before)
         };
       })
       .filter(event => event.time)
