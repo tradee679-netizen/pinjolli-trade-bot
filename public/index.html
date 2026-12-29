@@ -278,6 +278,17 @@ footer{
         <div class="metric"><small>DAILY SIGNAL LIMIT</small><strong id="dailyLimit">--</strong></div>
       </div>
 
+      <h2 class="section-title">LIVE PERFORMANCE MONITORING</h2>
+      <div class="metrics">
+        <div class="metric"><small>RECORDED SIGNALS</small><strong id="perfSignals">--</strong></div>
+        <div class="metric"><small>ANALYSIS RECORDS</small><strong id="perfAnalyses">--</strong></div>
+        <div class="metric"><small>WAIT RECORDS</small><strong id="perfWaits">--</strong></div>
+        <div class="metric"><small>ERROR RECORDS</small><strong id="perfErrors">--</strong></div>
+        <div class="metric"><small>SIGNAL RATE</small><strong id="perfRate">--</strong></div>
+        <div class="metric"><small>VERIFIED WIN RATE / P&L</small><strong>NOT TRACKED</strong></div>
+      </div>
+      <p class="note">Këto janë numërime të sinjaleve dhe analizave të regjistruara, jo fitime ose win rate. Rezultatet reale kërkojnë verifikim të tregtimeve në MT5.</p>
+
       <h2 class="section-title">CURRENT MARKET ANALYSIS</h2>
       <div class="panel">
         <div class="panel-heading">
@@ -433,6 +444,19 @@ function startAutoRefresh(){
   },10000);
 }
 
+async function loadPerformance(){
+  try{
+    const p=await fetchJSON("/api/performance");
+    $("perfSignals").textContent=value(p.recordedSignals);
+    $("perfAnalyses").textContent=value(p.recordedAnalyses);
+    $("perfWaits").textContent=value(p.waitAnalyses);
+    $("perfErrors").textContent=value(p.errorAnalyses);
+    $("perfRate").textContent=p.signalRatePercent===null?"--":p.signalRatePercent+"%";
+  }catch(e){
+    $("perfSignals").textContent="UNAVAILABLE";
+  }
+}
+
 async function loadData(){
   if(dataLoadInProgress)return;
   dataLoadInProgress=true;
@@ -474,6 +498,7 @@ async function loadData(){
     $("signalReason").textContent="Signal endpoint unavailable";
   }
 
+  await loadPerformance();
   $("lastUpdate").textContent="Last checked: "+new Date().toLocaleString("sq-AL");
   button.disabled=false;
   button.textContent="↻ REFRESH";
