@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS PRO
- * DISCORD NOTIFICATION SYSTEM 5.4
+ * DISCORD NOTIFICATION SYSTEM 6.0
  *
  * XAUUSD
  * MANUAL MT5 ONLY
@@ -299,7 +299,7 @@ export async function sendDiscordSignal(
 
     return {
       success: true,
-      message: "ELITEPIPS 5.4 SIGNAL SENT SUCCESSFULLY"
+      message: "ELITEPIPS 6.0 SIGNAL SENT SUCCESSFULLY"
     };
   } catch (error) {
     return {
