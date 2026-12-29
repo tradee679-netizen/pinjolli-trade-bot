@@ -297,6 +297,17 @@ footer{
         <p class="note">Çmimi live vjen nga Biquote dhe mund të ndryshojë nga VT Markets. Ky transmetim përditëson vetëm kuotën në panel; motori i sinjaleve aktualisht vazhdon analizën e qirinjve sipas ciklit të tij 1-minutësh.</p>
       </div>
 
+      <h2 class="section-title">LIVE PERFORMANCE MONITORING</h2>
+      <div class="metrics">
+        <div class="metric"><small>RECORDED SIGNALS</small><strong id="perfSignals">--</strong></div>
+        <div class="metric"><small>CLOSED MT5 TRADES</small><strong id="perfClosed">--</strong></div>
+        <div class="metric"><small>WIN RATE</small><strong id="perfRate">--</strong></div>
+        <div class="metric"><small>NET REALIZED P/L</small><strong id="perfPnl">--</strong></div>
+        <div class="metric"><small>PROFIT FACTOR</small><strong id="perfFactor">--</strong></div>
+        <div class="metric"><small>MAX DRAWDOWN</small><strong id="perfDrawdown">--</strong></div>
+      </div>
+      <p class="note">Rezultatet MT5 shfaqen vetëm pasi tregtimet e mbyllura regjistrohen manualisht. Nuk ka sinkronizim automatik me brokerin.</p>
+
       <div class="panel">
         <div class="panel-heading">
           <span>ELITEPIPS PRO • XAUUSD</span>
@@ -495,6 +506,20 @@ function startAutoRefresh(){
   },10000);
 }
 
+async function loadPerformance(){
+  try{
+    const p=await fetchJSON("/api/performance");
+    $("perfSignals").textContent=value(p.recordedSignals);
+    $("perfClosed").textContent=value(p.closedTrades);
+    $("perfRate").textContent=p.winRatePercent===null?"--":p.winRatePercent+"%";
+    $("perfPnl").textContent=p.realizedPnl===null?"--":Number(p.realizedPnl).toFixed(2);
+    $("perfFactor").textContent=p.profitFactor===null?"--":p.profitFactor;
+    $("perfDrawdown").textContent=p.maxDrawdown===null?"--":Number(p.maxDrawdown).toFixed(2);
+  }catch(e){
+    $("perfSignals").textContent="UNAVAILABLE";
+  }
+}
+
 async function loadData(){
   if(dataLoadInProgress)return;
   dataLoadInProgress=true;
@@ -536,6 +561,7 @@ async function loadData(){
     $("signalReason").textContent="Signal endpoint unavailable";
   }
 
+  await loadPerformance();
   $("lastUpdate").textContent="Last checked: "+new Date().toLocaleString("sq-AL");
   button.disabled=false;
   button.textContent="↻ REFRESH";
