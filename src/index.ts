@@ -26,6 +26,7 @@ import {
 } from "./engine";
 
 import { sendDiscordSignal } from "./discord";
+import { getEconomicNewsStatus } from "./news";
 
 export { SignalDedupe } from "./dedupe";
 
@@ -35,6 +36,7 @@ interface Env {
   SIGNAL_DEDUPE: DurableObjectNamespace;
   ADMIN_TOKEN?: string;
   BIQUOTE_BASE_URL?: string;
+  TRADING_ECONOMICS_API_KEY?: string;
 }
 
 const CONFIG = {
@@ -822,7 +824,43 @@ async function processEngineResult(
 
 async function runEngine(env: Env): Promise<unknown> {
   try {
-    // CPI/NFP filter disabled. Continue with normal XAUUSD market analysis.
+    const news = await getEconomicNewsStatus(
+      env.TRADING_ECONOMICS_API_KEY,
+      env.SIGNAL_KV
+    );
+
+    if (news.configured && news.status !== "ACTIVE") {
+      const blockedResult: EngineResult = {
+        status: "WAIT",
+        reason: "ECONOMIC CALENDAR UNAVAILABLE - CAPITAL PROTECTION WAIT"
+      };
+      await processEngineResult(env, blockedResult, 0);
+      return {
+        status: "WAIT",
+        reason: blockedResult.reason,
+        newsFilter: true,
+        newsStatus: news.status,
+        signal: null
+      };
+    }
+
+    if (news.blocked) {
+      const blockedResult: EngineResult = {
+        status: "WAIT",
+        reason: news.reason
+      };
+      await processEngineResult(env, blockedResult, 0);
+      return {
+        status: "WAIT",
+        reason: news.reason,
+        newsFilter: true,
+        newsStatus: news.status,
+        newsEvents: news.events,
+        signal: null
+      };
+    }
+
+    // Economic calendar is checked before any XAUUSD setup is evaluated.
     // Discord retries are processed after the market scan so a backlog
     // cannot postpone fresh price and candle analysis.
     const [h1, m15, m5, quote] = await Promise.all([
@@ -853,7 +891,9 @@ async function runEngine(env: Env): Promise<unknown> {
       bid: quote.bid,
       ask: quote.ask,
       spread: quote.spread,
-      newsFilter: false,
+      newsFilter: news.configured,
+      newsStatus: news.status,
+      newsEvents: news.events,
       signal: result.signal || null
     };
   } catch (error) {
@@ -906,8 +946,8 @@ async function handleRequest(
       kv: Boolean(env.SIGNAL_KV),
       durableObjectDedupe: Boolean(env.SIGNAL_DEDUPE),
       strategy: CONFIG.STRATEGY,
-      newsFilter: false,
-      newsSource: "DISABLED",
+      newsFilter: Boolean(env.TRADING_ECONOMICS_API_KEY),
+      newsSource: env.TRADING_ECONOMICS_API_KEY ? "TRADING_ECONOMICS" : "NOT_CONFIGURED",
       newsEvents: [],
       timeframes: ["H1", "M15", "M5"],
       dailySignalLimit: null,
@@ -921,13 +961,15 @@ async function handleRequest(
     });
   }
 
-  // Compatibility endpoint: CPI/NFP news filter is disabled.
   if (path === "/api/news") {
+    const news = await getEconomicNewsStatus(
+      env.TRADING_ECONOMICS_API_KEY,
+      env.SIGNAL_KV
+    );
     return json({
-      status: "DISABLED",
-      source: "NONE",
-      reason: "CPI/NFP news filter is disabled",
-      signalGenerationBlocked: false
+      ...news,
+      source: news.configured ? "TRADING_ECONOMICS" : "NOT_CONFIGURED",
+      signalGenerationBlocked: news.blocked
     });
   }
 
