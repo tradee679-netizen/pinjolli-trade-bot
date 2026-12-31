@@ -433,7 +433,7 @@ function updateSignal(result){
     result.direction||result.signal||result.action||result.status||"PRIT"
   ).toUpperCase();
 
-  $("signal").textContent=direction.includes("BUY")?"BLEJ":direction.includes("SELL")?"SHIT":direction.includes("PRIT")?"PRIT":direction;
+  $("signal").textContent=direction.includes("BUY")?"BLEJ":direction.includes("SELL")?"SHIT":(direction.includes("PRIT")||direction.includes("WAIT"))?"PRIT":direction;
   $("signal").className="signal-direction";
 
   if(direction.includes("BUY"))$("signal").classList.add("buy");
