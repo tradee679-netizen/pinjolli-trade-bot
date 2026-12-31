@@ -1,6 +1,5 @@
-
 name = "pinjolli-trade-bot-v2"
-main = "src/index.ts"
+main = "src/telegram.ts"
 compatibility_date = "2026-12-15"
 
 [assets]
