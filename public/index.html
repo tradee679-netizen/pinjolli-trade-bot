@@ -165,7 +165,7 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:3px}
 .live-feed-state{font-size:9px;letter-spacing:1px;color:var(--muted)}
 @media(max-width:700px){.live-quote{grid-template-columns:repeat(3,1fr);gap:7px}.live-quote .metric{padding:12px 8px}.live-quote .metric strong{font-size:12px}}
 
-/* MARKET INFORMATION */
+/* TREGU INFORMATION */
 .panel{padding:21px;margin-top:16px}
 .panel-heading{
   display:flex;align-items:center;justify-content:space-between;
@@ -246,7 +246,7 @@ footer{
     <div class="intro-title">ELITEPIPS</div>
     <div class="intro-subtitle">TERMINAL INSTITUCIONAL I ARIT</div>
     <button class="enter-button" onclick="enterSystem()">HYR NË ELITEPIPS</button>
-    <div class="intro-footer">XAUUSD • LIVE MARKET • MT5 MANUAL</div>
+    <div class="intro-footer">XAUUSD • TREGU LIVE • MT5 MANUAL</div>
   </div>
 </section>
 
@@ -263,8 +263,8 @@ footer{
 
     <section id="dashboard" class="page active">
       <div class="hero">
-        <div class="eyebrow">ELITEPIPS TERMINAL • XAUUSD • LIVE MARKET VIEW</div>
-        <h1>INSTITUTIONAL <span>GOLD</span> ANALYSIS</h1>
+        <div class="eyebrow">ELITEPIPS TERMINAL • XAUUSD • PAMJE LIVE E TREGUT</div>
+        <h1>INSTITUCIONAL <span>ARI</span> ANALIZA</h1>
         <p>Inteligjencë profesionale e tregut • Analizë në disa intervale • Mundësi të përzgjedhura • Ekzekutim manual në MT5</p>
       </div>
 
@@ -313,7 +313,7 @@ footer{
           <span>ELITEPIPS PRO • XAUUSD</span>
           <span id="signalTime">I FUNDIT</span>
         </div>
-        <div class="signal-direction" id="signal">WAIT</div>
+        <div class="signal-direction" id="signal">PRIT</div>
         <div class="signal-row"><span>ÇMIMI I HYRJES</span><strong id="entry">--</strong></div>
         <div class="signal-row"><span>NDALIMI I HUMBJES</span><strong id="sl">--</strong></div>
         <div class="signal-row"><span>MARRJA E FITIMIT 1</span><strong id="tp1">--</strong></div>
@@ -326,7 +326,7 @@ footer{
 
       <div class="actions">
         <button class="action-button" id="newSignalButton" onclick="runInstantSignal()">⚡ SINJAL I RI • M5</button>
-        <button class="action-button secondary" onclick="loadData()">↻ PËRDITËSO MARKET DATA</button>
+        <button class="action-button secondary" onclick="loadData()">↻ PËRDITËSO TREGU DATA</button>
         <button class="action-button secondary" onclick="showPage('chart')">▥ HAP GRAFIKUN</button>
       </div>
       <p class="note" id="newSignalFeedback">Shtyp “SINJAL I RI” për analizë të menjëhershme XAUUSD në M5. Ekzekutimi bëhet vetëm manualisht në MT5.</p>
@@ -335,10 +335,10 @@ footer{
       <div class="panel">
         <div class="panel-heading"><span>INFORMACIONI I MOTORIT</span><span class="online">● TERMINAL</span></div>
         <div class="info-grid">
-          <div class="info-item"><small>STRATEGY ENGINE</small><strong id="strategyInfo">Duke ngarkuar...</strong></div>
-          <div class="info-item"><small>MARKET</small><strong>ARI / XAUUSD</strong></div>
-          <div class="info-item"><small>ANALYSIS</small><strong>H1 • M15 • M5</strong></div>
-          <div class="info-item"><small>EKZEKUTIMI</small><strong>MT5 MANUAL ONLY</strong></div>
+          <div class="info-item"><small>MOTORI I STRATEGJISË</small><strong id="strategyInfo">Duke ngarkuar...</strong></div>
+          <div class="info-item"><small>TREGU</small><strong>ARI / XAUUSD</strong></div>
+          <div class="info-item"><small>ANALIZA</small><strong>H1 • M15 • M5</strong></div>
+          <div class="info-item"><small>EKZEKUTIMI</small><strong>VETËM MT5 MANUAL</strong></div>
           <div class="info-item"><small>NJOFTIMET DISCORD</small><strong id="discordInfo">Duke kontrolluar...</strong></div>
           <div class="info-item"><small>BAZA E TË DHËNAVE</small><strong id="kvInfo">Duke kontrolluar...</strong></div>
         </div>
@@ -373,7 +373,7 @@ footer{
 
   </main>
 
-  <footer>ELITEPIPS TERMINAL INSTITUCIONAL © 2026<br>XAUUSD • QUANTUM GOLD • MT5 MANUAL</footer>
+  <footer>ELITEPIPS TERMINAL INSTITUCIONAL © 2026<br>XAUUSD • QUANTUM ARI • MT5 MANUAL</footer>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
@@ -430,10 +430,10 @@ function updateSignal(result){
   if(!result||typeof result!=="object")return;
 
   const direction=String(
-    result.direction||result.signal||result.action||result.status||"WAIT"
+    result.direction||result.signal||result.action||result.status||"PRIT"
   ).toUpperCase();
 
-  $("signal").textContent=direction.includes("BUY")?"BLEJ":direction.includes("SELL")?"SHIT":direction.includes("WAIT")?"PRIT":direction;
+  $("signal").textContent=direction.includes("BUY")?"BLEJ":direction.includes("SELL")?"SHIT":direction.includes("PRIT")?"PRIT":direction;
   $("signal").className="signal-direction";
 
   if(direction.includes("BUY"))$("signal").classList.add("buy");
@@ -552,7 +552,7 @@ async function runInstantSignal(){
       $("newSignalFeedback").textContent="SINJAL I RI • XAUUSD M5 • Kontrollo spread-in dhe çmimin në MT5 para hyrjes.";
     }else{
       updateSignal({
-        status:payload.status||"WAIT",
+        status:payload.status||"PRIT",
         reason:payload.reason||"Nuk u konfirmua konfigurim i vlefshëm."
       });
       $("newSignalFeedback").textContent="NUK KA SINJAL: "+(payload.reason||"Kushtet nuk janë konfirmuar. Mos hy me detyrim.");
@@ -604,7 +604,7 @@ async function loadData(){
       $("signalReason").textContent="Nuk ka sinjal aktualisht";
     }
   }catch(e){
-    $("signal").textContent="WAIT";
+    $("signal").textContent="PRIT";
     $("signalReason").textContent="Pika e sinjalit nuk është e disponueshme";
   }
 
