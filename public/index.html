@@ -325,9 +325,11 @@ footer{
       </div>
 
       <div class="actions">
-        <button class="action-button" onclick="loadData()">↻ REFRESH MARKET DATA</button>
+        <button class="action-button" id="newSignalButton" onclick="runInstantSignal()">⚡ NEW SIGNAL • M5</button>
+        <button class="action-button secondary" onclick="loadData()">↻ REFRESH MARKET DATA</button>
         <button class="action-button secondary" onclick="showPage('chart')">▥ OPEN TRADING CHART</button>
       </div>
+      <p class="note" id="newSignalFeedback">NEW SIGNAL nis analizën e plotë XAUUSD menjëherë. Ekzekutimi mbetet manual në MT5.</p>
 
       <h2 class="section-title">SYSTEM DETAILS</h2>
       <div class="panel">
@@ -517,6 +519,51 @@ async function loadPerformance(){
     $("perfDrawdown").textContent=p.maxDrawdown===null?"--":Number(p.maxDrawdown).toFixed(2);
   }catch(e){
     $("perfSignals").textContent="UNAVAILABLE";
+  }
+}
+
+async function runInstantSignal(){
+  const button=$("newSignalButton");
+  if(button.disabled)return;
+  const adminToken=window.prompt("Vendos ADMIN_TOKEN të Cloudflare për të autorizuar analizën. Tokeni nuk ruhet në faqe.");
+  if(!adminToken)return;
+  button.disabled=true;
+  button.textContent="⏳ ANALYZING XAUUSD...";
+  $("newSignalFeedback").textContent="Duke marrë qirinj H1/M15/M5 dhe kuotën e fundit nga Biquote...";
+  try{
+    const response=await fetch(API+"/api/run",{
+      method:"POST",
+      cache:"no-store",
+      headers:{
+        "Accept":"application/json",
+        "Authorization":"Bearer "+adminToken
+      }
+    });
+    const payload=await response.json();
+    if(response.status===401)throw new Error("ADMIN_TOKEN i pavlefshëm ose i paautorizuar.");
+    if(!response.ok)throw new Error(payload.error||"HTTP "+response.status);
+    if(payload.status==="SIGNAL"&&payload.signal){
+      updateSignal({
+        ...payload.signal,
+        status:"SIGNAL",
+        reason:payload.reason,
+        timestamp:new Date(payload.signal.createdAt*1000).toISOString()
+      });
+      $("newSignalFeedback").textContent="SINJAL I RI • XAUUSD M5 • Kontrollo spread-in dhe çmimin në MT5 para hyrjes.";
+    }else{
+      updateSignal({
+        status:payload.status||"WAIT",
+        reason:payload.reason||"Nuk u konfirmua konfigurim i vlefshëm."
+      });
+      $("newSignalFeedback").textContent="PA SINJAL: "+(payload.reason||"Kushtet nuk janë konfirmuar. Mos hy me detyrim.");
+    }
+    await loadPerformance();
+    $("lastUpdate").textContent="Analizë e re: "+new Date().toLocaleString("sq-AL");
+  }catch(error){
+    $("newSignalFeedback").textContent="ANALIZA DËSHTOI: "+error.message;
+  }finally{
+    button.disabled=false;
+    button.textContent="⚡ NEW SIGNAL • M5";
   }
 }
 
