@@ -118,7 +118,15 @@ async function runManualAnalysis(
   if (!response.ok) {
     throw new Error(String(payload?.error || `ENGINE ERROR ${response.status}`));
   }
-  return payload;
+
+  // Read the persisted result, not just the raw engine return:
+  // duplicate protection may correctly convert a candidate into WAIT.
+  const latestResponse = await coreWorker.fetch(
+    new Request(new URL("/api/signal", request.url)),
+    env
+  );
+  const latest: any = await latestResponse.json().catch(() => ({}));
+  return latest && typeof latest.status === "string" ? latest : payload;
 }
 
 async function handleAction(
