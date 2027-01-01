@@ -351,7 +351,7 @@ footer{padding:18px 10px;color:#7e929f;border-color:#263544;font-size:8px}
 .signal-caption{position:relative;z-index:1;max-width:310px;color:#b3c4ce;font-size:12px;line-height:1.7;min-height:42px}
 .live-strip{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 12px;width:100%;margin-top:28px;padding:14px 10px;border:1px solid #304653;border-radius:14px;background:#0b151dcc}
 .live-strip span{color:#91a5b2;font-size:8px;font-weight:800;letter-spacing:1px}
-.live-strip strong{color:#eaf8f1;font-size:13px;font-variant-numeric:tabular-nums}
+.live-strip strong{color:#eaf8f1;font-size:13px;font-variant-numeric:tabular-nums}.live-strip .live-stamp{width:100%;color:#91a5b2;font-size:9px;text-align:center}
 #newSignalFeedback{position:relative;z-index:1;width:100%;margin-top:16px;padding:12px 14px;border:1px solid #2b5145;border-radius:12px;background:#132b25;color:#b9efd8;font-size:10px;line-height:1.6}
 .signal-hidden{display:none!important}
 #signalActions{
@@ -487,7 +487,9 @@ footer{padding:18px 10px;color:#7e929f;border-color:#263544;font-size:8px}
         <div class="live-strip">
           <span>ÇMIMI LIVE</span><strong id="liveBid">--</strong>
           <span>ASK</span><strong id="liveAsk">--</strong>
+          <span>SPREAD</span><strong id="liveSpreadVisible">--</strong>
           <span id="liveFeedState">DUKE U LIDHUR...</span>
+          <small class="live-stamp" id="liveQuoteTimeVisible">Në pritje të kuotës live...</small>
         </div>
         <div class="signal-progress" id="newSignalFeedback" aria-live="polite">Shtyp butonin për të analizuar kushtet aktuale të XAUUSD.</div>
         <div class="signal-hidden" aria-hidden="true">
@@ -552,6 +554,9 @@ footer{padding:18px 10px;color:#7e929f;border-color:#263544;font-size:8px}
 const API="https://pinjolli-trade-bot-v2.tradee679.workers.dev";
 const BIQUOTE_HUB="https://biquote.io/hubs/tick";
 let liveHub=null;
+let liveRetryTimer=null;
+let liveRetryDelay=5000;
+let lastLiveTickAt=0;
 const $=id=>document.getElementById(id);
 
 
@@ -582,7 +587,7 @@ async function verifyAccessCode(event){
       message.textContent="Kodi nuk është i saktë. Provo përsëri.";
       input.value="";input.focus();return;
     }
-    sessionStorage.setItem("elitepipsAccessGranted","yes");
+    localStorage.setItem("elitepipsAccessGranted","yes");
     enterSystem();
   }catch(error){
     message.textContent="Nuk u lidh dot me serverin. Kontrollo internetin dhe provo përsëri.";
@@ -591,8 +596,20 @@ async function verifyAccessCode(event){
   }
 }
 
+function hasAccessGrant(){
+  try{
+    if(localStorage.getItem("elitepipsAccessGranted")==="yes")return true;
+    // Migrate an existing session-only approval so returning users are not locked out.
+    if(sessionStorage.getItem("elitepipsAccessGranted")==="yes"){
+      localStorage.setItem("elitepipsAccessGranted","yes");
+      return true;
+    }
+  }catch(e){}
+  return false;
+}
+
 function enterSystem(){
-  if(sessionStorage.getItem("elitepipsAccessGranted")!=="yes")return;
+  if(!hasAccessGrant())return;
   $("accessGate").classList.add("unlocked");
   $("intro").classList.add("hide");
   positionSignalCard();
@@ -680,36 +697,72 @@ function setLiveFeedState(message,online=false){
   el.className="live-feed-state "+(online?"online":"offline");
 }
 
+function scheduleLiveReconnect(){
+  if(liveRetryTimer!==null)return;
+  liveRetryTimer=setTimeout(()=>{
+    liveRetryTimer=null;
+    startLivePriceFeed();
+  },liveRetryDelay);
+  liveRetryDelay=Math.min(liveRetryDelay*2,30000);
+}
+
 function startLivePriceFeed(){
-  if(liveHub||!window.signalR){
-    if(!window.signalR)setLiveFeedState("LIVE FEED LIBRARY UNAVAILABLE");
+  if(liveHub)return;
+  if(!window.signalR){
+    setLiveFeedState("LIBRARIA LIVE NUK U NGARKUA");
+    scheduleLiveReconnect();
     return;
   }
-  liveHub=new signalR.HubConnectionBuilder()
+  const connection=new signalR.HubConnectionBuilder()
     .withUrl(BIQUOTE_HUB)
-    .withAutomaticReconnect()
+    .withAutomaticReconnect([0,2000,5000,10000,20000])
     .build();
-  liveHub.on("ReceiveTick",tick=>{
+  liveHub=connection;
+
+  connection.on("ReceiveTick",tick=>{
     if(!tick||String(tick.symbol).toUpperCase()!=="XAUUSD")return;
     const bid=Number(tick.bid),ask=Number(tick.ask);
     if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid)return;
+    lastLiveTickAt=Date.now();
     $("liveBid").textContent=bid.toFixed(3);
     $("liveAsk").textContent=ask.toFixed(3);
     $("liveSpread").textContent=(ask-bid).toFixed(3);
     const stamp=tick.timestamp?new Date(tick.timestamp):new Date();
-    $("liveQuoteTime").textContent="Ora e kuotës: "+(Number.isNaN(stamp.getTime())?new Date().toLocaleTimeString("sq-AL"):stamp.toLocaleTimeString("sq-AL"));
+    const shownTime=Number.isNaN(stamp.getTime())?new Date().toLocaleTimeString("sq-AL"):stamp.toLocaleTimeString("sq-AL");
+    $("liveQuoteTime").textContent="Ora e kuotës: "+shownTime;
+    if($("liveSpreadVisible"))$("liveSpreadVisible").textContent=(ask-bid).toFixed(3);
+    if($("liveQuoteTimeVisible"))$("liveQuoteTimeVisible").textContent="Përditësuar: "+shownTime;
     setLiveFeedState("● TË DHËNA LIVE",true);
+    liveRetryDelay=5000;
   });
-  liveHub.onreconnecting(()=>setLiveFeedState("REDUKE U LIDHUR..."));
-  liveHub.onreconnected(async()=>{
-    try{await liveHub.invoke("Subscribe",["XAUUSD"]);}
-    catch(e){setLiveFeedState("GABIM NË ABONIM");}
+
+  connection.onreconnecting(()=>setLiveFeedState("PO RILIDHET ME BIQUOTE..."));
+  connection.onreconnected(async()=>{
+    try{
+      await connection.invoke("Subscribe",["XAUUSD"]);
+      setLiveFeedState("● TRANSMETIMI LIVE AKTIV",true);
+    }catch(e){
+      setLiveFeedState("ABONIMI LIVE DËSHTOI");
+    }
   });
-  liveHub.onclose(()=>setLiveFeedState("TRANSMETIMI U SHKËPUT"));
-  liveHub.start()
-    .then(()=>liveHub.invoke("Subscribe",["XAUUSD"]))
-    .then(()=>setLiveFeedState("● TRANSMETIMI U LIDH",true))
-    .catch(()=>setLiveFeedState("TRANSMETIMI LIVE NUK DISPONOHET"));
+  connection.onclose(()=>{
+    if(liveHub===connection)liveHub=null;
+    setLiveFeedState("TRANSMETIMI U SHKËPUT");
+    scheduleLiveReconnect();
+  });
+
+  connection.start()
+    .then(()=>connection.invoke("Subscribe",["XAUUSD"]))
+    .then(()=>{
+      setLiveFeedState("● TRANSMETIMI LIVE AKTIV",true);
+      liveRetryDelay=5000;
+    })
+    .catch(()=>{
+      if(liveHub===connection)liveHub=null;
+      setLiveFeedState("LIVE I NDËRPRERË — PO PROVOHET PËRSËRI");
+      try{connection.stop();}catch(e){}
+      scheduleLiveReconnect();
+    });
 }
 
 let autoRefreshTimer=null;
@@ -846,7 +899,7 @@ async function loadData(){
 createWallpaper();
 
 try{
-  if(sessionStorage.getItem("elitepipsAccessGranted")==="yes" && sessionStorage.getItem("elitepipsEntered")==="yes"){
+  if(hasAccessGrant()){
     $("accessGate").classList.add("unlocked");
     $("intro").classList.add("hide");
     $("app").classList.add("visible");
