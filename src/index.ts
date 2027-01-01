@@ -50,7 +50,8 @@ const CONFIG = {
   ANALYSIS_REPEAT_INTERVAL_SECONDS: 15 * 60,
   MAX_QUOTE_AGE_SECONDS: 60,
   MAX_SPREAD: 0.75,
-  MIN_CANDLES: 120,
+  MIN_H1_CANDLES: 120,
+  MIN_M1_DIRECTION_CANDLES: 21,
   SIGNAL_TTL: 60 * 60 * 24 * 30,
   DEDUPE_TTL: 60 * 60 * 6,
   PENDING_DISCORD_TTL: 60 * 60 * 24,
@@ -345,10 +346,15 @@ async function fetchCandles(
     (a, b) => a.timestamp - b.timestamp
   );
 
-  if (candles.length < CONFIG.MIN_CANDLES) {
+  const minimumCandles =
+    timeframe === "1h"
+      ? CONFIG.MIN_H1_CANDLES
+      : CONFIG.MIN_M1_DIRECTION_CANDLES;
+
+  if (candles.length < minimumCandles) {
     throw new Error(
       `${timeframe}: INSUFFICIENT VALID CANDLES ` +
-      `(${candles.length}/${CONFIG.MIN_CANDLES})`
+      `(${candles.length}/${minimumCandles})`
     );
   }
 
