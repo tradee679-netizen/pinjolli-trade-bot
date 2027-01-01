@@ -317,6 +317,55 @@ footer{padding:18px 10px;color:#7e929f;border-color:#263544;font-size:8px}
  .status-card{padding:10px}.action-button{flex:1 1 100%}
 }
 
+
+/* MINIMAL LIVE SIGNAL TERMINAL */
+#dashboard>.hero,
+#dashboard>.section-title,
+#dashboard>.status-grid,
+#dashboard>.metrics,
+#dashboard>#performance,
+#dashboard>.panel:not(#signalPanel),
+#dashboard>.note,
+#dashboard>#signalActions~.section-title,
+#dashboard>#signalActions~.panel{display:none!important}
+#dashboard{min-height:calc(100vh - 150px)}
+#signalPanel{
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  min-height:clamp(390px,62vh,590px);margin:22px 0 100px;padding:28px 18px;
+  text-align:center;border:1px solid #2b5b4b;border-radius:24px;
+  background:radial-gradient(ellipse at 50% 35%,#1a3b35 0%,#14232d 48%,#101923 100%);
+  box-shadow:0 20px 60px #0006,inset 0 0 45px #25d8890b;position:relative;overflow:hidden
+}
+#signalPanel:before{content:"";position:absolute;inset:-55%;border:1px solid #31e39a16;border-radius:50%;animation:signalOrbit 18s linear infinite}
+#signalPanel:after{content:"";position:absolute;inset:12px;border:1px solid #ffffff0b;border-radius:18px;pointer-events:none}
+@keyframes signalOrbit{to{transform:rotate(360deg)}}
+.signal-kicker{position:relative;z-index:1;color:#8ea9b7;font-size:10px;font-weight:900;letter-spacing:3px}
+#signalPanel .signal-direction{
+  position:relative;z-index:1;margin:32px 0 16px;font-size:clamp(58px,15vw,92px);
+  font-weight:1000;letter-spacing:1px;line-height:1.05;color:#a9bdc8;
+  text-shadow:0 0 24px #9eb0bd33;animation:signalBreathe 2.4s ease-in-out infinite
+}
+#signalPanel .signal-direction.buy{color:#39e99c;text-shadow:0 0 18px #39e99c99,0 0 55px #39e99c44}
+#signalPanel .signal-direction.sell{color:#ff6474;text-shadow:0 0 18px #ff647499,0 0 55px #ff647444}
+@keyframes signalBreathe{50%{transform:scale(1.035);filter:brightness(1.18)}}
+.signal-caption{position:relative;z-index:1;max-width:310px;color:#b3c4ce;font-size:12px;line-height:1.7;min-height:42px}
+.live-strip{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 12px;width:100%;margin-top:28px;padding:14px 10px;border:1px solid #304653;border-radius:14px;background:#0b151dcc}
+.live-strip span{color:#91a5b2;font-size:8px;font-weight:800;letter-spacing:1px}
+.live-strip strong{color:#eaf8f1;font-size:13px;font-variant-numeric:tabular-nums}
+#newSignalFeedback{position:relative;z-index:1;width:100%;margin-top:16px;padding:12px 14px;border:1px solid #2b5145;border-radius:12px;background:#132b25;color:#b9efd8;font-size:10px;line-height:1.6}
+.signal-hidden{display:none!important}
+#signalActions{
+  position:fixed;z-index:100;left:0;right:0;bottom:0;margin:0;padding:12px 5% calc(12px + env(safe-area-inset-bottom));
+  background:#0b141df2;border-top:1px solid #2b3b49;backdrop-filter:blur(18px)
+}
+#newSignalButton{display:block;width:min(520px,100%);margin:auto;min-height:58px;border:1px solid #39e99c;border-radius:16px;
+  background:linear-gradient(110deg,#31e39a,#12a96c);color:#062117;font-size:14px;font-weight:1000;letter-spacing:2px;
+  box-shadow:0 0 25px #20d98b35;transition:transform .2s,box-shadow .2s}
+#newSignalButton:not(:disabled):active{transform:scale(.97)}
+#newSignalButton:disabled{opacity:.72;filter:saturate(.7);cursor:wait;animation:buttonPulse 1.2s ease-in-out infinite}
+@keyframes buttonPulse{50%{box-shadow:0 0 30px #20d98b77}}
+@media(prefers-reduced-motion:reduce){#signalPanel:before,#signalPanel .signal-direction,#newSignalButton:disabled{animation:none!important}}
+
 </style>
 </head>
 
@@ -399,27 +448,24 @@ footer{padding:18px 10px;color:#7e929f;border-color:#263544;font-size:8px}
       <p class="note">Rezultatet MT5 shfaqen vetëm pasi tregtimet e mbyllura regjistrohen manualisht. Nuk ka sinkronizim automatik me brokerin.</p>
 
       <div class="panel" id="signalPanel">
-        <div class="panel-heading">
-          <span>ELITEPIPS • SINJALI XAUUSD</span>
-          <span id="signalTime">I FUNDIT</span>
+        <div class="signal-kicker">ELITEPIPS • XAUUSD • M5 LIVE</div>
+        <div class="signal-direction" id="signal" aria-live="polite">PRIT</div>
+        <div class="signal-caption" id="signalReason">Gati për analizë të re të tregut</div>
+        <div class="live-strip">
+          <span>ÇMIMI LIVE</span><strong id="liveBid">--</strong>
+          <span>ASK</span><strong id="liveAsk">--</strong>
+          <span id="liveFeedState">DUKE U LIDHUR...</span>
         </div>
-        <div class="signal-direction" id="signal">PRIT</div>
-        <div class="signal-row"><span>ÇMIMI I HYRJES</span><strong id="entry">--</strong></div>
-        <div class="signal-row"><span>NDALIMI I HUMBJES</span><strong id="sl">--</strong></div>
-        <div class="signal-row"><span>MARRJA E FITIMIT 1</span><strong id="tp1">--</strong></div>
-        <div class="signal-row"><span>MARRJA E FITIMIT 2</span><strong id="tp2">--</strong></div>
-        <div class="signal-row"><span>RREZIKU / SHPËRBLIMI</span><strong id="rr">--</strong></div>
-        <div class="signal-row"><span>PIKËT E KONFIGURIMIT</span><strong id="score">--</strong></div>
-        <div class="signal-row"><span>INTERVALI KOHOR</span><strong id="signalTimeframe">H1 / M15 / M5</strong></div>
-        <div class="signal-row"><span>STATUSI / ARSYEJA</span><strong id="signalReason">Në pritje të të dhënave të tregut</strong></div>
+        <div class="signal-progress" id="newSignalFeedback" aria-live="polite">Shtyp butonin për të analizuar kushtet aktuale të XAUUSD.</div>
+        <div class="signal-hidden" aria-hidden="true">
+          <span id="entry">--</span><span id="sl">--</span><span id="tp1">--</span><span id="tp2">--</span>
+          <span id="rr">--</span><span id="score">--</span><span id="signalTimeframe">M5</span><span id="signalTime">--</span>
+          <span id="liveSpread">--</span><span id="liveQuoteTime">--</span>
+        </div>
       </div>
-
       <div class="actions" id="signalActions">
-        <button class="action-button" id="newSignalButton" onclick="runInstantSignal()">⚡ SINJAL I RI • M5</button>
-        <button class="action-button secondary" onclick="loadData()">↻ PËRDITËSO TREGU DATA</button>
-        <button class="action-button secondary" onclick="showPage('chart')">▥ HAP GRAFIKUN</button>
+        <button class="action-button" id="newSignalButton" onclick="runInstantSignal()">⚡ SINJAL I RI</button>
       </div>
-      <p class="note" id="newSignalFeedback">Shtyp “SINJAL I RI” për analizë të menjëhershme XAUUSD në M5. Ekzekutimi bëhet vetëm manualisht në MT5.</p>
 
       <h2 class="section-title">INFORMACIONI I TERMINALIT</h2>
       <div class="panel">
@@ -547,7 +593,7 @@ function updateSignal(result){
     result.direction||result.signal||result.action||result.status||"PRIT"
   ).toUpperCase();
 
-  $("signal").textContent=direction.includes("BUY")?"BLEJ":direction.includes("SELL")?"SHIT":(direction.includes("PRIT")||direction.includes("WAIT"))?"PRIT":direction;
+  $("signal").textContent=direction.includes("BUY")?"BUY 👆🏻":direction.includes("SELL")?"SELL 👇🏻":(direction.includes("PRIT")||direction.includes("WAIT"))?"WAIT":direction;
   $("signal").className="signal-direction";
 
   if(direction.includes("BUY"))$("signal").classList.add("buy");
@@ -648,8 +694,11 @@ async function runInstantSignal(){
     sessionStorage.setItem("elitepips_admin_token",adminToken);
   }
   button.disabled=true;
-  button.textContent="⏳ DUKE ANALIZUAR XAUUSD...";
-  $("newSignalFeedback").textContent="Po analizohen qirinjtë H1/M15/M5 dhe kuota e fundit nga Biquote...";
+  button.textContent="⏳ PO ANALIZOHET TREGU...";
+  $("signal").textContent="ANALIZË";
+  $("signal").className="signal-direction";
+  $("signalReason").textContent="Po kontrollohen të dhënat e fundit XAUUSD për sinjal M5.";
+  $("newSignalFeedback").textContent="Kërkesa u dërgua te motori. Po verifikohen të dhënat dhe konfirmimet H1 / M15 / M5...";
   try{
     const response=await fetch(API+"/api/run",{
       method:"POST",
@@ -672,7 +721,7 @@ async function runInstantSignal(){
         reason:payload.reason,
         timestamp:new Date(payload.signal.createdAt*1000).toISOString()
       });
-      $("newSignalFeedback").textContent="SINJAL I RI • XAUUSD M5 • Kontrollo spread-in dhe çmimin në MT5 para hyrjes.";
+      $("newSignalFeedback").textContent="SINJALI U KONFIRMUA • XAUUSD M5. Verifiko kuotën dhe kushtet në MT5 përpara çdo hyrjeje.";
     }else{
       updateSignal({
         status:payload.status||"PRIT",
@@ -686,7 +735,7 @@ async function runInstantSignal(){
     $("newSignalFeedback").textContent="ANALIZA DËSHTOI: "+error.message;
   }finally{
     button.disabled=false;
-    button.textContent="⚡ SINJAL I RI • M5";
+    button.textContent="⚡ SINJAL I RI";
   }
 }
 
