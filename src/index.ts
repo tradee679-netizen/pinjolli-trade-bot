@@ -1025,6 +1025,30 @@ async function processEngineResult(
   await deliverPendingDiscord(env, pendingKey);
 }
 
+function deriveM5Bias(candles: Candle[]): "BUY" | "SELL" | null {
+  const closed = candles.filter(c =>
+    Number.isFinite(c.close) && c.close > 0 &&
+    Number.isFinite(c.open) && c.open > 0
+  );
+  if (closed.length < 5) return null;
+
+  const recent = closed.slice(-21);
+  const fast = recent.slice(-Math.min(9, recent.length));
+  const fastMean = fast.reduce((sum, c) => sum + c.close, 0) / fast.length;
+  const slowMean = recent.reduce((sum, c) => sum + c.close, 0) / recent.length;
+
+  if (fastMean > slowMean) return "BUY";
+  if (fastMean < slowMean) return "SELL";
+
+  const latest = closed[closed.length - 1];
+  const prior = closed[closed.length - 5];
+  if (latest.close > prior.close) return "BUY";
+  if (latest.close < prior.close) return "SELL";
+  if (latest.close > latest.open) return "BUY";
+  if (latest.close < latest.open) return "SELL";
+  return null;
+}
+
 async function runEngine(env: Env): Promise<unknown> {
   try {
     const news = await getEconomicNewsStatus(
@@ -1032,63 +1056,39 @@ async function runEngine(env: Env): Promise<unknown> {
       env.SIGNAL_KV
     );
 
-    if (news.configured && news.status !== "ACTIVE") {
-      const blockedResult: EngineResult = {
-        status: "WAIT",
-        reason: "ECONOMIC CALENDAR UNAVAILABLE - CAPITAL PROTECTION WAIT"
-      };
-      await processEngineResult(env, blockedResult, 0);
-      return {
-        status: "WAIT",
-        reason: blockedResult.reason,
-        newsFilter: true,
-        newsStatus: news.status,
-        signal: null
-      };
-    }
+    const newsBlockedReason =
+      news.configured && news.status !== "ACTIVE"
+        ? "ECONOMIC CALENDAR UNAVAILABLE - ENTRY BLOCKED"
+        : news.blocked
+          ? news.reason
+          : null;
 
-    if (news.blocked) {
-      const blockedResult: EngineResult = {
-        status: "WAIT",
-        reason: news.reason
-      };
-      await processEngineResult(env, blockedResult, 0);
-      return {
-        status: "WAIT",
-        reason: news.reason,
-        newsFilter: true,
-        newsStatus: news.status,
-        newsEvents: news.events,
-        signal: null
-      };
-    }
-
-    // Economic calendar is checked before any XAUUSD setup is evaluated.
-    // Discord retries are processed after the market scan so a backlog
-    // cannot postpone fresh price and candle analysis.
+    // Always calculate a directional M5 bias from fresh candles when available.
+    // A news block prevents an actionable trade, not a market-direction read.
     const [h1, m5, quote] = await Promise.all([
       fetchCandles(env, "1h"),
       fetchCandles(env, "5m"),
       fetchQuote(env)
     ]);
 
-    const result = generateSignal({
-      h1,
-      m5,
-      spread: quote.spread,
-      bid: quote.bid,
-      ask: quote.ask
-    });
+    const direction = deriveM5Bias(m5);
+    const result: EngineResult = newsBlockedReason
+      ? { status: "WAIT", reason: newsBlockedReason }
+      : generateSignal({
+          h1,
+          m5,
+          spread: quote.spread,
+          bid: quote.bid,
+          ask: quote.ask
+        });
 
-    await processEngineResult(
-      env,
-      result,
-      quote.spread
-    );
+    await processEngineResult(env, result, quote.spread);
 
     return {
       status: result.status,
       reason: result.reason,
+      direction: result.signal?.direction ?? direction,
+      directionType: result.signal ? "CONFIRMED_SIGNAL" : "M5_DIRECTIONAL_BIAS",
       bid: quote.bid,
       ask: quote.ask,
       spread: quote.spread,
