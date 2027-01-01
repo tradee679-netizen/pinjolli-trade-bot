@@ -905,7 +905,7 @@ async function runInstantSignal(){
     if(response.status===401){
       localStorage.removeItem("elitepipsAccessSession");
       localStorage.removeItem("elitepipsAccessGranted");
-      throw new Error("Sesioni ka skaduar. Rifresko faqen dhe fut përsëri kodin AR2008BRI.");
+      throw new Error("Sesioni ka skaduar. Rifresko faqen dhe verifiko përsëri hyrjen.");
     }
     if(!response.ok)throw new Error((payload.error||"Gabim serveri")+" (HTTP "+response.status+")");
     panel.classList.remove("scanning");
@@ -940,8 +940,9 @@ async function runInstantSignal(){
     $("signal").classList.remove("scanning");
     $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
     $("signal").className="signal-direction";
-    $("signalReason").textContent="Lidhja ose të dhënat e tregut nuk u verifikuan. Nuk po shfaqet drejtim i vjetër si sinjal i ri.";
-    $("newSignalFeedback").textContent="Analiza nuk prodhoi drejtim të verifikuar. Kontrollo lidhjen dhe provo përsëri.";
+    const detail=error instanceof Error?error.message:"Gabim i panjohur";
+    $("signalReason").textContent="Analiza nuk u verifikua: "+detail;
+    $("newSignalFeedback").textContent="Nuk u krijua sinjal i ri. Kontrollo të dhënat M1 dhe lidhjen live përpara se të provosh përsëri.";
   }finally{
     $("signalPanel").classList.remove("scanning");
     button.disabled=false;
