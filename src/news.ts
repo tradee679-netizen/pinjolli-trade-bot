@@ -32,7 +32,7 @@ export interface EconomicNewsSnapshot {
 }
 
 const CACHE_KEY = "elite:news:calendar:v1";
-const CACHE_TTL_SECONDS = 300;
+const CACHE_TTL_SECONDS = 900;
 const API_ROOT = "https://api.tradingeconomics.com";
 
 function utcDate(date: Date): string {
