@@ -1026,26 +1026,32 @@ async function processEngineResult(
 }
 
 function deriveM5Bias(candles: Candle[]): "BUY" | "SELL" | null {
-  const closed = candles.filter(c =>
-    Number.isFinite(c.close) && c.close > 0 &&
-    Number.isFinite(c.open) && c.open > 0
-  );
-  if (closed.length < 5) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const closed = candles
+    .filter(c =>
+      c.isOpen !== true &&
+      Number.isFinite(c.timestamp) &&
+      c.timestamp + 300 <= now &&
+      Number.isFinite(c.close) && c.close > 0 &&
+      Number.isFinite(c.open) && c.open > 0
+    )
+    .sort((a, b) => a.timestamp - b.timestamp);
+  if (closed.length < 21) return null;
 
   const recent = closed.slice(-21);
-  const fast = recent.slice(-Math.min(9, recent.length));
+  const fast = recent.slice(-9);
   const fastMean = fast.reduce((sum, c) => sum + c.close, 0) / fast.length;
   const slowMean = recent.reduce((sum, c) => sum + c.close, 0) / recent.length;
+  const relativeGap = (fastMean - slowMean) / slowMean;
 
-  if (fastMean > slowMean) return "BUY";
-  if (fastMean < slowMean) return "SELL";
+  if (relativeGap > 0.00003) return "BUY";
+  if (relativeGap < -0.00003) return "SELL";
 
-  const latest = closed[closed.length - 1];
-  const prior = closed[closed.length - 5];
-  if (latest.close > prior.close) return "BUY";
-  if (latest.close < prior.close) return "SELL";
-  if (latest.close > latest.open) return "BUY";
-  if (latest.close < latest.open) return "SELL";
+  const latest = recent[recent.length - 1];
+  const prior = recent[recent.length - 5];
+  const momentum = (latest.close - prior.close) / prior.close;
+  if (momentum > 0.00005) return "BUY";
+  if (momentum < -0.00005) return "SELL";
   return null;
 }
 
@@ -1063,29 +1069,67 @@ async function runEngine(env: Env): Promise<unknown> {
           ? news.reason
           : null;
 
-    // Always calculate a directional M5 bias from fresh candles when available.
-    // A news block prevents an actionable trade, not a market-direction read.
-    const [h1, m5, quote] = await Promise.all([
+    // M5 direction is calculated independently from quote/H1 availability.
+    // Missing quote data must not suppress a directional read, but it must
+    // never produce an actionable entry, SL or TP.
+    const [h1Result, m5Result, quoteResult] = await Promise.allSettled([
       fetchCandles(env, "1h"),
       fetchCandles(env, "5m"),
       fetchQuote(env)
     ]);
 
+    if (m5Result.status !== "fulfilled") {
+      throw new Error("M5 DATA UNAVAILABLE: " + String(m5Result.reason));
+    }
+
+    const m5 = m5Result.value;
     const direction = deriveM5Bias(m5);
-    const result: EngineResult = newsBlockedReason
-      ? { status: "WAIT", reason: newsBlockedReason }
-      : generateSignal({
-          h1,
-          m5,
-          spread: quote.spread,
-          bid: quote.bid,
-          ask: quote.ask
-        });
+    if (!direction) {
+      return {
+        status: "DIRECTION_UNAVAILABLE",
+        reason: "M5 nuk jep drejtim të qartë nga qirinjtë e mbyllur.",
+        direction: null,
+        directionType: "UNCONFIRMED",
+        signal: null
+      };
+    }
+
+    const quote = quoteResult.status === "fulfilled" ? quoteResult.value : null;
+    const h1 = h1Result.status === "fulfilled" ? h1Result.value : null;
+    const blockers = [
+      newsBlockedReason,
+      !h1 ? "H1 DATA UNAVAILABLE" : null,
+      !quote ? "LIVE QUOTE UNAVAILABLE" : null
+    ].filter((reason): reason is string => Boolean(reason));
+
+    if (blockers.length) {
+      return {
+        status: "DIRECTION_ONLY",
+        reason: blockers.join(" • "),
+        direction,
+        directionType: "M5_DIRECTIONAL_BIAS",
+        bid: quote?.bid ?? null,
+        ask: quote?.ask ?? null,
+        spread: quote?.spread ?? null,
+        newsFilter: news.configured,
+        newsStatus: news.status,
+        newsEvents: news.events,
+        signal: null
+      };
+    }
+
+    const result = generateSignal({
+      h1,
+      m5,
+      spread: quote.spread,
+      bid: quote.bid,
+      ask: quote.ask
+    });
 
     await processEngineResult(env, result, quote.spread);
 
     return {
-      status: result.status,
+      status: result.signal ? "SIGNAL" : "DIRECTION_ONLY",
       reason: result.reason,
       direction: result.signal?.direction ?? direction,
       directionType: result.signal ? "CONFIRMED_SIGNAL" : "M5_DIRECTIONAL_BIAS",
