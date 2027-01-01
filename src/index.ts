@@ -1034,6 +1034,7 @@ function deriveM1Bias(candles: Candle[]): "BUY" | "SELL" | null {
       Number.isFinite(c.open) && c.open > 0
     )
     .sort((a, b) => a.timestamp - b.timestamp);
+
   if (closed.length < 21) return null;
 
   const recent = closed.slice(-21);
@@ -1042,21 +1043,51 @@ function deriveM1Bias(candles: Candle[]): "BUY" | "SELL" | null {
   const slowMean = recent.reduce((sum, c) => sum + c.close, 0) / recent.length;
   const relativeGap = (fastMean - slowMean) / slowMean;
 
-  if (relativeGap > 0.00003) return "BUY";
-  if (relativeGap < -0.00003) return "SELL";
-
   const latest = recent[recent.length - 1];
   const prior = recent[recent.length - 5];
   const momentum = (latest.close - prior.close) / prior.close;
-  if (momentum > 0.00005) return "BUY";
-  if (momentum < -0.00005) return "SELL";
-  // Always provide a best-effort M1 directional bias when valid candles exist.
-  // This is a bias only, not a confirmed entry or a profit guarantee.
+
+  // Combine short-term trend, five-minute momentum and recent candle pressure.
+  // This always selects the stronger side when valid closed M1 data exists;
+  // it is a directional bias, never a standalone trade-entry confirmation.
+  let buyScore = 0;
+  let sellScore = 0;
+
+  if (relativeGap > 0.00003) buyScore += 3;
+  else if (relativeGap < -0.00003) sellScore += 3;
+
+  if (momentum > 0.00005) buyScore += 3;
+  else if (momentum < -0.00005) sellScore += 3;
+
+  const pressure = recent.slice(-5).reduce((score, candle, index) => {
+    const weight = index + 1;
+    if (candle.close > candle.open) return score + weight;
+    if (candle.close < candle.open) return score - weight;
+    return score;
+  }, 0);
+
+  if (pressure > 0) buyScore += 2;
+  else if (pressure < 0) sellScore += 2;
+
+  if (latest.close > latest.open) buyScore += 1;
+  else if (latest.close < latest.open) sellScore += 1;
+
+  if (buyScore !== sellScore) {
+    return buyScore > sellScore ? "BUY" : "SELL";
+  }
+
+  // Deterministic tie-break: use the net move across the 21 closed candles.
+  const netMove = latest.close - recent[0].close;
+  if (netMove !== 0) return netMove > 0 ? "BUY" : "SELL";
+
+  // Completely flat data has no directional information. This final fallback
+  // only labels the least-recent candle direction and must not be treated as
+  // an actionable entry.
   const last = recent[recent.length - 1];
-  if (last.close > last.open) return "BUY";
-  if (last.close < last.open) return "SELL";
-  const previous = recent[recent.length - 2];
-  return last.close >= previous.close ? "BUY" : "SELL";
+  if (last.close !== last.open) {
+    return last.close > last.open ? "BUY" : "SELL";
+  }
+  return "BUY";
 }
 
 async function runEngine(env: Env): Promise<unknown> {
