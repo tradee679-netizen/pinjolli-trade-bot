@@ -147,6 +147,68 @@ function isTrue(value: unknown): boolean {
   );
 }
 
+const ACCESS_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
+}
+
+function base64UrlDecode(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+async function getAccessSigningKey(env: Env): Promise<CryptoKey> {
+  if (!env.ELITEPIPS_ACCESS_CODE) {
+    throw new Error("ACCESS CODE NOT CONFIGURED");
+  }
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.ELITEPIPS_ACCESS_CODE),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+async function createAccessSessionToken(env: Env): Promise<string> {
+  const expiresAt = Math.floor(Date.now() / 1000) + ACCESS_SESSION_TTL_SECONDS;
+  const nonce = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  const payload = expiresAt + "." + nonce;
+  const key = await getAccessSigningKey(env);
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(payload)
+  );
+  return payload + "." + base64UrlEncode(new Uint8Array(signature));
+}
+
+async function isValidAccessSessionToken(env: Env, token: string): Promise<boolean> {
+  if (!env.ELITEPIPS_ACCESS_CODE) return false;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const expiresAt = Number(parts[0]);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= Math.floor(Date.now() / 1000)) {
+    return false;
+  }
+  try {
+    const key = await getAccessSigningKey(env);
+    return crypto.subtle.verify(
+      "HMAC",
+      key,
+      base64UrlDecode(parts[2]),
+      new TextEncoder().encode(parts[0] + "." + parts[1])
+    );
+  } catch {
+    return false;
+  }
+}
+
 function extractArray(payload: any): any[] {
   if (Array.isArray(payload)) return payload;
 
@@ -1040,8 +1102,13 @@ async function handleRequest(
       body && typeof body === "object" && "code" in body
         ? String((body as { code?: unknown }).code ?? "")
         : "";
+    const authorized = code.length > 0 && code === env.ELITEPIPS_ACCESS_CODE;
+    if (!authorized) return json({ authorized: false });
+    const sessionToken = await createAccessSessionToken(env);
     return json({
-      authorized: code.length > 0 && code === env.ELITEPIPS_ACCESS_CODE
+      authorized: true,
+      sessionToken,
+      expiresIn: ACCESS_SESSION_TTL_SECONDS
     });
   }
 
@@ -1132,14 +1199,13 @@ async function handleRequest(
   }
 
   if (path === "/api/run" && request.method === "POST") {
-    const authorization =
-      request.headers.get("Authorization");
+    const authorization = request.headers.get("Authorization") || "";
+    const sessionToken = authorization.startsWith("Bearer ")
+      ? authorization.slice(7).trim()
+      : "";
 
-    if (
-      !env.ADMIN_TOKEN ||
-      authorization !== `Bearer ${env.ADMIN_TOKEN}`
-    ) {
-      return json({ error: "UNAUTHORIZED" }, 401);
+    if (!sessionToken || !(await isValidAccessSessionToken(env, sessionToken))) {
+      return json({ error: "SESSION_EXPIRED_OR_UNAUTHORIZED" }, 401);
     }
 
     return json(await runEngine(env));

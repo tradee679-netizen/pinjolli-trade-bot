@@ -647,10 +647,11 @@ async function verifyAccessCode(event){
   try{
     const response=await fetch(API+"/api/access/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
     const result=await response.json();
-    if(!response.ok||result.authorized!==true){
+    if(!response.ok||result.authorized!==true||typeof result.sessionToken!=="string"){
       message.textContent="Kodi nuk është i saktë. Provo përsëri.";
       input.value="";input.focus();return;
     }
+    localStorage.setItem("elitepipsAccessSession",result.sessionToken);
     localStorage.setItem("elitepipsAccessGranted","yes");
     enterSystem();
   }catch(error){
@@ -662,12 +663,8 @@ async function verifyAccessCode(event){
 
 function hasAccessGrant(){
   try{
-    if(localStorage.getItem("elitepipsAccessGranted")==="yes")return true;
-    // Migrate an existing session-only approval so returning users are not locked out.
-    if(sessionStorage.getItem("elitepipsAccessGranted")==="yes"){
-      localStorage.setItem("elitepipsAccessGranted","yes");
-      return true;
-    }
+    return localStorage.getItem("elitepipsAccessGranted")==="yes" &&
+      Boolean(localStorage.getItem("elitepipsAccessSession"));
   }catch(e){}
   return false;
 }
@@ -858,13 +855,10 @@ async function loadPerformance(){
 async function runInstantSignal(){
   const button=$("newSignalButton");
   if(button.disabled)return;
-  let adminToken=sessionStorage.getItem("elitepips_admin_token")||"";
-  if(!adminToken){
-    adminToken=window.prompt("Vendos ADMIN_TOKEN një herë për këtë sesion. Tokeni ruhet vetëm në këtë skedë të shfletuesit.");
-    if(!adminToken)return;
-    adminToken=adminToken.trim();
-    if(!adminToken)return;
-    sessionStorage.setItem("elitepips_admin_token",adminToken);
+  const sessionToken=localStorage.getItem("elitepipsAccessSession")||"";
+  if(!sessionToken){
+    $("newSignalFeedback").textContent="Sesioni ka skaduar. Rifresko faqen dhe fut përsëri kodin e hyrjes.";
+    return;
   }
   button.disabled=true;
   button.textContent="⏳ PO ANALIZOHET TREGU...";
@@ -878,13 +872,14 @@ async function runInstantSignal(){
       cache:"no-store",
       headers:{
         "Accept":"application/json",
-        "Authorization":"Bearer "+adminToken
+        "Authorization":"Bearer "+sessionToken
       }
     });
     const payload=await response.json();
     if(response.status===401){
-      sessionStorage.removeItem("elitepips_admin_token");
-      throw new Error("ADMIN_TOKEN nuk përputhet me sekretin e Production në Cloudflare. Kontrollo që të dyja vlerat të jenë identike; tokeni u fshi nga ky sesion.");
+      localStorage.removeItem("elitepipsAccessSession");
+      localStorage.removeItem("elitepipsAccessGranted");
+      throw new Error("Sesioni ka skaduar. Rifresko faqen dhe fut përsëri kodin AR2008BRI.");
     }
     if(!response.ok)throw new Error((payload.error||"Gabim serveri")+" (HTTP "+response.status+")");
     if(payload.status==="SIGNAL"&&payload.signal){
