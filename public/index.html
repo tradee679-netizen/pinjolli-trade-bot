@@ -647,8 +647,16 @@ async function verifyAccessCode(event){
   try{
     const response=await fetch(API+"/api/access/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
     const result=await response.json();
-    if(!response.ok||result.authorized!==true||typeof result.sessionToken!=="string"){
-      message.textContent="Kodi nuk është i saktë. Provo përsëri.";
+    if(response.status===503||result.error==="ACCESS CODE NOT CONFIGURED"){
+      message.textContent="Kodi i hyrjes nuk është konfiguruar në Cloudflare Production. Administratori duhet të vendosë sekretin ELITEPIPS_ACCESS_CODE.";
+      return;
+    }
+    if(!response.ok){
+      message.textContent="Gabim serveri (HTTP "+response.status+"). Provo përsëri pas pak.";
+      return;
+    }
+    if(result.authorized!==true||typeof result.sessionToken!=="string"){
+      message.textContent="Kodi nuk përputhet. Kontrollo shkronjat dhe provo përsëri.";
       input.value="";input.focus();return;
     }
     localStorage.setItem("elitepipsAccessSession",result.sessionToken);
