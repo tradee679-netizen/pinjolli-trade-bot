@@ -42,7 +42,7 @@ function validateSignal(signal: Signal): string | null {
   if (
     signal.bot !== "ELITEPIPS PRO" ||
     signal.symbol !== "XAUUSD" ||
-    signal.timeframe !== "M5"
+    signal.timeframe !== "M1"
   ) {
     return "INVALID SIGNAL IDENTITY";
   }
