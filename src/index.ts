@@ -57,7 +57,7 @@ const CONFIG = {
   PENDING_DISCORD_PREFIX: "elite:discord:pending:"
 };
 
-type Timeframe = "1h" | "1m" | "1m";
+type Timeframe = "1h" | "1m";
 
 interface Quote {
   bid: number;
@@ -1029,7 +1029,7 @@ function deriveM1Bias(candles: Candle[]): "BUY" | "SELL" | null {
     .filter(c =>
       c.isOpen !== true &&
       Number.isFinite(c.timestamp) &&
-      c.timestamp + 300 <= now &&
+      c.timestamp + 60 <= now &&
       Number.isFinite(c.close) && c.close > 0 &&
       Number.isFinite(c.open) && c.open > 0
     )
