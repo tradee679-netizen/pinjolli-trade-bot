@@ -1,11 +1,11 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - M5 DIRECT INTELLIGENCE ENGINE 7.0
+ * QUANTUM GOLD - M1 DIRECT INTELLIGENCE ENGINE 7.0
  *
  * H1: Structured market regime + directional bias
- * M5: Liquidity sweep + confirmed BOS + displacement + FVG retest
- * M15 is not an entry gate; signal timeframe is M5.
+ * M1: Liquidity sweep + confirmed BOS + displacement + FVG retest
+ * M15 is not an entry gate; signal timeframe is M1.
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
@@ -42,7 +42,7 @@ export interface Signal {
   takeProfit2: number;
   riskReward: number;
   score: number;
-  timeframe: "M5";
+  timeframe: "M1";
   strategy: string[];
   managementPlan?: {
     maxRiskPercent: number;
@@ -85,7 +85,7 @@ interface FVGSetup {
 
 const CONFIG = {
   MIN_H1_CANDLES: 120,
-  MIN_M5_CANDLES: 120,
+  MIN_M1_CANDLES: 120,
 
   ATR_PERIOD: 14,
 
@@ -95,26 +95,26 @@ const CONFIG = {
   MAX_SPREAD: 0.75,
 
   MAX_H1_AGE: 7200,
-  MAX_M5_AGE: 600,
+  MAX_M1_AGE: 180,
   MAX_FUTURE_SECONDS: 60,
 
-  M5_SECONDS: 300,
+  M1_SECONDS: 60,
 
-  SWEEP_LOOKBACK: 10,
+  SWEEP_LOOKBACK: 12,
   STRUCTURE_LOOKBACK: 5,
 
-  MAX_BOS_DELAY: 12,
-  MAX_SWEEP_AGE: 17,
-  MAX_BOS_AGE: 5,
+  MAX_BOS_DELAY: 8,
+  MAX_SWEEP_AGE: 12,
+  MAX_BOS_AGE: 3,
 
-  MIN_DISPLACEMENT_ATR: 0.55,
+  MIN_DISPLACEMENT_ATR: 0.60,
   MIN_BODY_RATIO: 0.65,
 
-  FVG_LOOKBACK: 16,
+  FVG_LOOKBACK: 12,
   MIN_FVG_ATR: 0.08,
 
-  MAX_ENTRY_DISTANCE_ATR: 0.45,
-  MAX_RETEST_AGE: 4,
+  MAX_ENTRY_DISTANCE_ATR: 0.35,
+  MAX_RETEST_AGE: 3,
 
   SL_ATR_BUFFER: 0.15,
   MIN_RISK_ATR: 0.50,
@@ -254,7 +254,7 @@ function checkFreshness(
 }
 
 /**
- * M5:
+ * M1:
  * 1. Detect external liquidity sweep.
  * 2. Confirm internal BOS.
  * 3. Reject old BOS.
@@ -396,7 +396,7 @@ function detectSweepAndBOS(
       const previousClose = candles[bosIndex - 1].close;
 
       // Confirm a genuine candle-close break of the internal structure.
-      // Candle body color is not a reliable BOS requirement; M5 displacement
+      // Candle body color is not a reliable BOS requirement; M1 displacement
       // and FVG rejection provide the subsequent momentum confirmation.
       const confirmed =
         direction === "BUY"
@@ -466,7 +466,7 @@ function detectSweepAndBOS(
           sweepQuality,
           bosStrength
         },
-        diagnostics: "M5 SWEEP/BOS CONFIRMED"
+        diagnostics: "M1 SWEEP/BOS CONFIRMED"
       };
     }
   }
@@ -492,7 +492,7 @@ function detectSweepAndBOS(
 }
 
 /**
- * M5:
+ * M1:
  * Find a post-BOS displacement and valid FVG.
  * Require a fresh retest and directional rejection.
  */
@@ -664,7 +664,7 @@ function findFVG(
 }
 
 /**
- * M5 order-block confluence:
+ * M1 order-block confluence:
  * the last opposing candle before the confirmed BOS is treated as
  * the candidate block. It is a scoring confluence, never a hard gate,
  * so a valid sweep/BOS/FVG setup is not discarded solely for lacking it.
@@ -702,14 +702,14 @@ function hasOrderBlockConfluence(
 function calculateScore(
   regimeConfidence: number,
   sweep: SweepSetup,
-  m5: Candle[],
+  m1: Candle[],
   zone: FVGSetup,
   currentATR: number,
   spread: number,
   orderBlockConfluence: boolean
 ): number {
   const displacement =
-    m5[zone.displacementIndex];
+    m1[zone.displacementIndex];
 
   const body = Math.abs(
     displacement.close - displacement.open
@@ -720,7 +720,7 @@ function calculateScore(
     candleBodyRatio(displacement);
 
   const retestAge =
-    m5.length - 1 - zone.retestIndex;
+    m1.length - 1 - zone.retestIndex;
 
   const regimePoints = Math.min(
     20,
@@ -797,7 +797,7 @@ function isValidDirection(
 
 export function generateSignal(input: {
   h1: Candle[];
-  m5: Candle[];
+  m1: Candle[];
   spread: number;
   bid?: number;
   ask?: number;
@@ -805,11 +805,11 @@ export function generateSignal(input: {
   const now = Math.floor(Date.now() / 1000);
 
   const h1 = cleanCandles(input.h1);
-  const m5 = cleanCandles(input.m5);
+  const m1 = cleanCandles(input.m1);
 
   if (
     h1.length < CONFIG.MIN_H1_CANDLES ||
-    m5.length < CONFIG.MIN_M5_CANDLES
+    m1.length < CONFIG.MIN_M1_CANDLES
   ) {
     return wait(
       "INSUFFICIENT CLOSED CANDLE DATA"
@@ -825,14 +825,14 @@ export function generateSignal(input: {
 
   if (h1Fresh) return wait(h1Fresh);
 
-  const m5Fresh = checkFreshness(
-    m5,
-    CONFIG.MAX_M5_AGE,
+  const m1Fresh = checkFreshness(
+    m1,
+    CONFIG.MAX_M1_AGE,
     now,
-    "M5"
+    "M1"
   );
 
-  if (m5Fresh) return wait(m5Fresh);
+  if (m1Fresh) return wait(m1Fresh);
 
   if (
     !valid(input.spread) ||
@@ -914,23 +914,23 @@ export function generateSignal(input: {
     );
   }
 
-  const sweepDetection = detectSweepAndBOS(m5);
+  const sweepDetection = detectSweepAndBOS(m1);
   const sweep = sweepDetection.setup;
 
   if (!sweep) {
     return wait(
-      `WAITING FOR FRESH M5 SWEEP + CONFIRMED BOS | ${sweepDetection.diagnostics}`
+      `WAITING FOR FRESH M1 SWEEP + CONFIRMED BOS | ${sweepDetection.diagnostics}`
     );
   }
 
   if (sweep.direction !== h1Direction) {
     return wait(
-      "M5 STRUCTURE CONFLICTS WITH H1 TREND"
+      "M1 STRUCTURE CONFLICTS WITH H1 TREND"
     );
   }
 
   const currentATR = atr(
-    m5,
+    m1,
     CONFIG.ATR_PERIOD
   );
 
@@ -938,15 +938,15 @@ export function generateSignal(input: {
     !valid(currentATR) ||
     currentATR <= 0
   ) {
-    return wait("M5 ATR DATA INVALID");
+    return wait("M1 ATR DATA INVALID");
   }
 
   const bosCloseTimestamp =
-    m5[sweep.bosIndex].timestamp +
-    CONFIG.M5_SECONDS;
+    m1[sweep.bosIndex].timestamp +
+    CONFIG.M1_SECONDS;
 
   const zone = findFVG(
-    m5,
+    m1,
     sweep.direction,
     bosCloseTimestamp,
     currentATR
@@ -954,18 +954,18 @@ export function generateSignal(input: {
 
   if (!zone) {
     return wait(
-      "WAITING FOR POST-BOS M5 DISPLACEMENT + VALID FVG RETEST"
+      "WAITING FOR POST-BOS M1 DISPLACEMENT + VALID FVG RETEST"
     );
   }
 
-  const latestM5 =
-    m5[m5.length - 1];
+  const latestM1 =
+    m1[m1.length - 1];
 
   const entry = hasBidAsk
     ? sweep.direction === "BUY"
       ? input.ask!
       : input.bid!
-    : latestM5.close;
+    : latestM1.close;
 
   if (!valid(entry) || entry <= 0) {
     return wait("INVALID ENTRY PRICE");
@@ -986,14 +986,14 @@ export function generateSignal(input: {
 
   if (
     sweep.direction === "BUY" &&
-    latestM5.close < zone.low
+    latestM1.close < zone.low
   ) {
     return wait("BUY FVG INVALIDATED");
   }
 
   if (
     sweep.direction === "SELL" &&
-    latestM5.close > zone.high
+    latestM1.close > zone.high
   ) {
     return wait("SELL FVG INVALIDATED");
   }
@@ -1040,7 +1040,7 @@ export function generateSignal(input: {
       : entry - risk * CONFIG.TP2_R;
 
   const orderBlockConfluence = hasOrderBlockConfluence(
-    m5,
+    m1,
     sweep.direction,
     sweep.bosIndex,
     entry,
@@ -1050,7 +1050,7 @@ export function generateSignal(input: {
   const score = calculateScore(
     regime.confidence,
     sweep,
-    m5,
+    m1,
     zone,
     currentATR,
     input.spread,
@@ -1136,25 +1136,25 @@ export function generateSignal(input: {
     takeProfit2: roundedTP2,
     riskReward: roundedRiskReward,
     score,
-    timeframe: "M5",
+    timeframe: "M1",
     strategy: [
       "QUANTUM GOLD INTELLIGENCE 6.0",
       "H1 STRUCTURED REGIME DIRECTION",
       "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
-      "M5 EXTERNAL LIQUIDITY SWEEP",
-      "M5 FRESH SWEEP VALIDATION",
-      "M5 CONFIRMED BREAK OF STRUCTURE",
-      "M5 ORDER BLOCK CONFLUENCE ANALYSIS",
+      "M1 EXTERNAL LIQUIDITY SWEEP",
+      "M1 FRESH SWEEP VALIDATION",
+      "M1 CONFIRMED BREAK OF STRUCTURE",
+      "M1 ORDER BLOCK CONFLUENCE ANALYSIS",
       orderBlockConfluence
-        ? "M5 ORDER BLOCK ENTRY CONFLUENCE CONFIRMED"
-        : "M5 ORDER BLOCK CHECKED - NO ENTRY CONFLUENCE",
-      "M5 BOS MAXIMUM AGE VALIDATION",
-      "M5 STRUCTURE CONTINUATION VALIDATION",
-      "M5 POST-BOS DISPLACEMENT",
-      "M5 THREE-CANDLE FAIR VALUE GAP",
-      "M5 FVG RETEST AND INVALIDATION CHECK",
-      "M5 DIRECTIONAL REJECTION",
+        ? "M1 ORDER BLOCK ENTRY CONFLUENCE CONFIRMED"
+        : "M1 ORDER BLOCK CHECKED - NO ENTRY CONFLUENCE",
+      "M1 BOS MAXIMUM AGE VALIDATION",
+      "M1 STRUCTURE CONTINUATION VALIDATION",
+      "M1 POST-BOS DISPLACEMENT",
+      "M1 THREE-CANDLE FAIR VALUE GAP",
+      "M1 FVG RETEST AND INVALIDATION CHECK",
+      "M1 DIRECTIONAL REJECTION",
       hasBidAsk
         ? "LIVE BID ASK EXECUTION-SIDE ENTRY REFERENCE"
         : "CANDLE CLOSE ENTRY FALLBACK - QUOTE NOT PROVIDED",
