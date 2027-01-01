@@ -35,6 +35,7 @@ interface Env {
   SIGNAL_KV: KVNamespace;
   SIGNAL_DEDUPE: DurableObjectNamespace;
   ADMIN_TOKEN?: string;
+  ELITEPIPS_ACCESS_CODE?: string;
   BIQUOTE_BASE_URL?: string;
   TRADING_ECONOMICS_API_KEY?: string;
 }
@@ -1024,6 +1025,25 @@ async function handleRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
+
+  if (path === "/api/access/verify" && request.method === "POST") {
+    if (!env.ELITEPIPS_ACCESS_CODE) {
+      return json({ error: "ACCESS CODE NOT CONFIGURED" }, 503);
+    }
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "INVALID JSON BODY" }, 400);
+    }
+    const code =
+      body && typeof body === "object" && "code" in body
+        ? String((body as { code?: unknown }).code ?? "")
+        : "";
+    return json({
+      authorized: code.length > 0 && code === env.ELITEPIPS_ACCESS_CODE
+    });
+  }
 
   if (path === "/health") {
     return json({
