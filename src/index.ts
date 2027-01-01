@@ -1086,14 +1086,15 @@ function deriveM1Bias(candles: Candle[]): "BUY" | "SELL" | null {
   const netMove = latest.close - recent[0].close;
   if (netMove !== 0) return netMove > 0 ? "BUY" : "SELL";
 
-  // Completely flat data has no directional information. This final fallback
-  // only labels the least-recent candle direction and must not be treated as
-  // an actionable entry.
-  const last = recent[recent.length - 1];
-  if (last.close !== last.open) {
-    return last.close > last.open ? "BUY" : "SELL";
+  // If the latest candle is flat, use the most recent non-flat candle
+  // in the lookback. Completely flat data has no defensible direction.
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const candle = recent[i];
+    if (candle.close !== candle.open) {
+      return candle.close > candle.open ? "BUY" : "SELL";
+    }
   }
-  return "BUY";
+  return null;
 }
 
 async function runEngine(env: Env): Promise<unknown> {
