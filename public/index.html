@@ -634,7 +634,6 @@ let liveHub=null;
 let liveRetryTimer=null;
 let liveRetryDelay=5000;
 let lastLiveTickAt=0;
-let lastLiveMid=null;
 const $=id=>document.getElementById(id);
 
 
@@ -746,10 +745,10 @@ function updateSignal(result){
   if(!result||typeof result!=="object")return;
 
   const direction=String(
-    result.direction||result.signal||result.action||result.status||"PRIT"
+    result.direction||result.signal||result.action||result.status||""
   ).toUpperCase();
 
-  $("signal").textContent=direction.includes("BUY")?"BUY 👆🏻":direction.includes("SELL")?"SELL 👇🏻":(direction.includes("PRIT")||direction.includes("WAIT"))?"WAIT":direction;
+  $("signal").textContent=direction.includes("BUY")?"BUY 👆🏻":direction.includes("SELL")?"SELL 👇🏻":"DREJTIMI NUK U KONFIRMUA";
   $("signal").className="signal-direction";
 
   if(direction.includes("BUY"))$("signal").classList.add("buy");
@@ -807,11 +806,6 @@ function startLivePriceFeed(){
     const bid=Number(tick.bid),ask=Number(tick.ask);
     if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid)return;
     lastLiveTickAt=Date.now();
-    const mid=(bid+ask)/2;
-    if(lastLiveMid!==null && mid!==lastLiveMid){
-      try{localStorage.setItem("elitepipsLastBias",mid>lastLiveMid?"BUY":"SELL");}catch(e){}
-    }
-    lastLiveMid=mid;
     $("liveBid").textContent=bid.toFixed(3);
     $("liveAsk").textContent=ask.toFixed(3);
     $("liveSpread").textContent=(ask-bid).toFixed(3);
@@ -918,7 +912,6 @@ async function runInstantSignal(){
     $("signal").classList.remove("scanning");
     if(payload.status==="SIGNAL"&&payload.signal){
       panel.classList.add(payload.signal.direction==="BUY"?"result-buy":"result-sell");
-      try{localStorage.setItem("elitepipsLastBias",payload.signal.direction);}catch(e){}
       updateSignal({
         ...payload.signal,
         status:"SIGNAL",
@@ -928,7 +921,6 @@ async function runInstantSignal(){
       $("newSignalFeedback").textContent="SINJALI U KONFIRMUA • XAUUSD M5. Verifiko kuotën dhe kushtet në MT5 përpara çdo hyrjeje.";
     }else if(payload.direction==="BUY"||payload.direction==="SELL"){
       panel.classList.add(payload.direction==="BUY"?"result-buy":"result-sell");
-      try{localStorage.setItem("elitepipsLastBias",payload.direction);}catch(e){}
       updateSignal({
         direction:payload.direction,
         timeframe:"M5",
@@ -936,34 +928,20 @@ async function runInstantSignal(){
       });
       $("newSignalFeedback").textContent="DREJTIMI M5: "+payload.direction+" • Entry/SL/TP shfaqen vetëm kur konfirmohet konfigurimi i plotë.";
     }else{
-      const lastBias=(()=>{try{return localStorage.getItem("elitepipsLastBias");}catch(e){return null;}})();
-      if(lastBias==="BUY"||lastBias==="SELL"){
-        panel.classList.add(lastBias==="BUY"?"result-buy":"result-sell");
-        updateSignal({direction:lastBias,timeframe:"M5",reason:"ORIENTIMI I FUNDIT I REGJISTRUAR • JO SINJAL LIVE"});
-        $("newSignalFeedback").textContent="DREJTIMI I FUNDIT: "+lastBias+" • Kuotimi i ri nuk u konfirmua; mos e përdor si hyrje live.";
-      }else{
-        $("signal").textContent="TË DHËNAT NUK JANË GATI";
-        $("signal").className="signal-direction";
-        $("signalReason").textContent="Nuk u mor një kuotim i vlefshëm për të llogaritur drejtimin.";
-        $("newSignalFeedback").textContent="Kontrollo lidhjen live të Biquote dhe provo përsëri.";
-      }
+      $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+      $("signal").className="signal-direction";
+      $("signalReason").textContent=payload.reason||"Të dhënat M5 nuk mjaftuan për drejtim të besueshëm.";
+      $("newSignalFeedback").textContent="Nuk u krijua hyrje. Kontrollo të dhënat live dhe provo përsëri.";
     }
     await loadPerformance();
     $("lastUpdate").textContent="Analizë e re: "+new Date().toLocaleString("sq-AL");
   }catch(error){
     $("signalPanel").classList.remove("scanning","result-buy","result-sell");
     $("signal").classList.remove("scanning");
-    const lastBias=(()=>{try{return localStorage.getItem("elitepipsLastBias");}catch(e){return null;}})();
-    if(lastBias==="BUY"||lastBias==="SELL"){
-      $("signalPanel").classList.add(lastBias==="BUY"?"result-buy":"result-sell");
-      updateSignal({direction:lastBias,timeframe:"M5",reason:"ORIENTIMI I FUNDIT I REGJISTRUAR • JO I VERIFIKUAR LIVE"});
-      $("newSignalFeedback").textContent="DREJTIMI I FUNDIT: "+lastBias+" • Lidhja dështoi; ky nuk është sinjal i ri live.";
-    }else{
-      $("signal").textContent="TË DHËNAT NUK JANË GATI";
-      $("signal").className="signal-direction";
-      $("signalReason").textContent="Nuk u mor një kuotim i vlefshëm për të llogaritur drejtimin.";
-      $("newSignalFeedback").textContent="Kontrollo lidhjen live të Biquote dhe provo përsëri.";
-    }
+    $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+    $("signal").className="signal-direction";
+    $("signalReason").textContent="Lidhja ose të dhënat e tregut nuk u verifikuan. Nuk po shfaqet drejtim i vjetër si sinjal i ri.";
+    $("newSignalFeedback").textContent="Analiza nuk prodhoi drejtim të verifikuar. Kontrollo lidhjen dhe provo përsëri.";
   }finally{
     $("signalPanel").classList.remove("scanning");
     button.disabled=false;
