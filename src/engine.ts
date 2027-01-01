@@ -4,8 +4,8 @@
  * QUANTUM GOLD - INTELLIGENCE ENGINE 6.0
  *
  * H1: Structured market regime + directional bias
- * M15: Fresh liquidity sweep + confirmed BOS
- * M5: Displacement + FVG + retest + rejection
+ * M5: Liquidity sweep + confirmed BOS + displacement + FVG retest
+ * M15 is not an entry gate; signal timeframe is M5.
  *
  * XAUUSD | MANUAL MT5 ONLY
  * TP1: 2.5R | TP2: 4R
@@ -85,7 +85,6 @@ interface FVGSetup {
 
 const CONFIG = {
   MIN_H1_CANDLES: 120,
-  MIN_M15_CANDLES: 120,
   MIN_M5_CANDLES: 120,
 
   ATR_PERIOD: 14,
@@ -96,11 +95,10 @@ const CONFIG = {
   MAX_SPREAD: 0.75,
 
   MAX_H1_AGE: 7200,
-  MAX_M15_AGE: 1800,
   MAX_M5_AGE: 600,
   MAX_FUTURE_SECONDS: 60,
 
-  M15_SECONDS: 900,
+  M5_SECONDS: 300,
 
   SWEEP_LOOKBACK: 10,
   STRUCTURE_LOOKBACK: 5,
@@ -813,7 +811,6 @@ export function generateSignal(input: {
 
   if (
     h1.length < CONFIG.MIN_H1_CANDLES ||
-    m15.length < CONFIG.MIN_M15_CANDLES ||
     m5.length < CONFIG.MIN_M5_CANDLES
   ) {
     return wait(
@@ -829,15 +826,6 @@ export function generateSignal(input: {
   );
 
   if (h1Fresh) return wait(h1Fresh);
-
-  const m15Fresh = checkFreshness(
-    m15,
-    CONFIG.MAX_M15_AGE,
-    now,
-    "M15"
-  );
-
-  if (m15Fresh) return wait(m15Fresh);
 
   const m5Fresh = checkFreshness(
     m5,
@@ -928,12 +916,12 @@ export function generateSignal(input: {
     );
   }
 
-  const sweepDetection = detectSweepAndBOS(m15);
+  const sweepDetection = detectSweepAndBOS(m5);
   const sweep = sweepDetection.setup;
 
   if (!sweep) {
     return wait(
-      `WAITING FOR FRESH M15 SWEEP + CONFIRMED BOS | ${sweepDetection.diagnostics}`
+      `WAITING FOR FRESH M5 SWEEP + CONFIRMED BOS | ${sweepDetection.diagnostics}`
     );
   }
 
@@ -956,8 +944,8 @@ export function generateSignal(input: {
   }
 
   const bosCloseTimestamp =
-    m15[sweep.bosIndex].timestamp +
-    CONFIG.M15_SECONDS;
+    m5[sweep.bosIndex].timestamp +
+    CONFIG.M5_SECONDS;
 
   const zone = findFVG(
     m5,
@@ -1054,7 +1042,7 @@ export function generateSignal(input: {
       : entry - risk * CONFIG.TP2_R;
 
   const orderBlockConfluence = hasOrderBlockConfluence(
-    m15,
+    m5,
     sweep.direction,
     sweep.bosIndex,
     entry,
@@ -1156,15 +1144,15 @@ export function generateSignal(input: {
       "H1 STRUCTURED REGIME DIRECTION",
       "H1 TREND QUALITY VALIDATION",
       "H1 ADX STRENGTH VALIDATION",
-      "M15 EXTERNAL LIQUIDITY SWEEP",
-      "M15 FRESH SWEEP VALIDATION",
-      "M15 CONFIRMED BREAK OF STRUCTURE",
-      "M15 ORDER BLOCK CONFLUENCE ANALYSIS",
+      "M5 EXTERNAL LIQUIDITY SWEEP",
+      "M5 FRESH SWEEP VALIDATION",
+      "M5 CONFIRMED BREAK OF STRUCTURE",
+      "M5 ORDER BLOCK CONFLUENCE ANALYSIS",
       orderBlockConfluence
-        ? "M15 ORDER BLOCK ENTRY CONFLUENCE CONFIRMED"
-        : "M15 ORDER BLOCK CHECKED - NO ENTRY CONFLUENCE",
-      "M15 BOS MAXIMUM AGE VALIDATION",
-      "M15 STRUCTURE CONTINUATION VALIDATION",
+        ? "M5 ORDER BLOCK ENTRY CONFLUENCE CONFIRMED"
+        : "M5 ORDER BLOCK CHECKED - NO ENTRY CONFLUENCE",
+      "M5 BOS MAXIMUM AGE VALIDATION",
+      "M5 STRUCTURE CONTINUATION VALIDATION",
       "M5 POST-BOS DISPLACEMENT",
       "M5 THREE-CANDLE FAIR VALUE GAP",
       "M5 FVG RETEST AND INVALIDATION CHECK",
