@@ -639,8 +639,14 @@ async function loadPerformance(){
 async function runInstantSignal(){
   const button=$("newSignalButton");
   if(button.disabled)return;
-  const adminToken=window.prompt("Vendos ADMIN_TOKEN të Cloudflare për të autorizuar analizën. Mos e dërgo tokenin në bisedë; ai nuk ruhet në faqe.");
-  if(!adminToken)return;
+  let adminToken=sessionStorage.getItem("elitepips_admin_token")||"";
+  if(!adminToken){
+    adminToken=window.prompt("Vendos ADMIN_TOKEN një herë për këtë sesion. Tokeni ruhet vetëm në këtë skedë të shfletuesit.");
+    if(!adminToken)return;
+    adminToken=adminToken.trim();
+    if(!adminToken)return;
+    sessionStorage.setItem("elitepips_admin_token",adminToken);
+  }
   button.disabled=true;
   button.textContent="⏳ DUKE ANALIZUAR XAUUSD...";
   $("newSignalFeedback").textContent="Po analizohen qirinjtë H1/M15/M5 dhe kuota e fundit nga Biquote...";
@@ -654,8 +660,11 @@ async function runInstantSignal(){
       }
     });
     const payload=await response.json();
-    if(response.status===401)throw new Error("ADMIN_TOKEN i pavlefshëm ose i paautorizuar.");
-    if(!response.ok)throw new Error(payload.error||"HTTP "+response.status);
+    if(response.status===401){
+      sessionStorage.removeItem("elitepips_admin_token");
+      throw new Error("ADMIN_TOKEN nuk përputhet me sekretin e Production në Cloudflare. Kontrollo që të dyja vlerat të jenë identike; tokeni u fshi nga ky sesion.");
+    }
+    if(!response.ok)throw new Error((payload.error||"Gabim serveri")+" (HTTP "+response.status+")");
     if(payload.status==="SIGNAL"&&payload.signal){
       updateSignal({
         ...payload.signal,
