@@ -760,7 +760,7 @@ function updateSignal(result){
   $("tp2").textContent=value(result.takeProfit2??result.tp2);
   $("rr").textContent=value(result.riskReward);
   $("score").textContent=value(result.score);
-  $("signalTimeframe").textContent=value(result.timeframe||"H1 / M15 / M5");
+  $("signalTimeframe").textContent=value(result.timeframe||"M5");
   $("signalReason").textContent=value(result.reason||result.message||result.status);
 
   if(result.timestamp){
@@ -899,7 +899,9 @@ async function runInstantSignal(){
         "Authorization":"Bearer "+sessionToken
       }
     });
-    const payload=await response.json();
+    let payload;
+    try{payload=await response.json();}
+    catch{throw new Error("Serveri ktheu përgjigje të pavlefshme. Provo përsëri pas pak.");}
     if(response.status===401){
       localStorage.removeItem("elitepipsAccessSession");
       localStorage.removeItem("elitepipsAccessGranted");
@@ -927,8 +929,9 @@ async function runInstantSignal(){
     await loadPerformance();
     $("lastUpdate").textContent="Analizë e re: "+new Date().toLocaleString("sq-AL");
   }catch(error){
-    $("signalPanel").classList.remove("scanning");
+    $("signalPanel").classList.remove("scanning","result-buy","result-sell");
     $("signal").classList.remove("scanning");
+    updateSignal({status:"ERROR",reason:error.message,timeframe:"M5"});
     $("newSignalFeedback").textContent="ANALIZA DËSHTOI: "+error.message;
   }finally{
     $("signalPanel").classList.remove("scanning");
@@ -954,7 +957,7 @@ async function loadData(){
     $("providerStatus").textContent=value(h.provider||"BIQUOTE");
     $("strategy").textContent=value(h.strategy||"--");
     $("strategyInfo").textContent=value(h.strategy||"--");
-    $("timeframes").textContent=Array.isArray(h.timeframes)?h.timeframes.join(" / "):"H1 / M15 / M5";
+    $("timeframes").textContent=Array.isArray(h.timeframes)?h.timeframes.join(" / ") :"H1 / M5";
     $("dailyLimit").textContent=value(h.dailySignalLimit??h.dailyLimit??"--");
     $("discordInfo").textContent=h.discord===true?"AKTIV":"JOAKTIV";
     $("kvInfo").textContent=h.kv===true?"AKTIV":"JOAKTIV";
