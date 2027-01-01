@@ -269,6 +269,54 @@ body{background:radial-gradient(ellipse at 50% 0%,#233b32 0%,#0a1114 58%);color:
 #signalPanel .panel-heading{font-size:11px}#signalPanel .signal-direction{font-size:38px}
 @media(max-width:700px){.topbar{padding:10px 4%}.brand{font-size:15px}.container{padding-top:13px}.hero{padding:18px 16px}.hero h1{font-size:22px}.status-grid{grid-template-columns:repeat(2,1fr)}.metrics{grid-template-columns:repeat(2,1fr)}.status-card{padding:11px}.action-button{flex:1 1 100%}}
 
+
+/* POCKET-STYLE TELEGRAM MINI APP — ELITEPIPS */
+:root{
+ --bg:#0b1118;--panel:#141e29;--panel2:#182432;
+ --green:#27d889;--green2:#16a96a;--white:#edf5f7;
+ --muted:#91a2b2;--line:#293746;--red:#ff6474;--amber:#f4bd5d;
+}
+html{scroll-behavior:smooth}
+body{background:#0b1118;color:#edf5f7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+.topbar{position:sticky;top:0;min-height:60px;padding:9px max(4%,calc((100% - 520px)/2));background:#101923f2;border-bottom:1px solid #263544;box-shadow:0 5px 20px #0003}
+.brand{color:#f3fbff;font-size:16px;letter-spacing:1.5px}
+.brand:before{border-radius:11px;background:linear-gradient(145deg,#31e39a,#0c9a65);box-shadow:0 4px 14px #20d98b35}
+.brand small{color:#8ea4b4;font-size:7px;letter-spacing:1.7px}
+.top-actions{gap:6px}.top-button{padding:9px 10px;background:#182532;border:1px solid #304252;border-radius:10px;color:#d9e8ed;font-size:9px}
+.container{width:min(520px,94%);padding:14px 0 105px}
+.hero{padding:18px 17px;margin-bottom:12px;border-radius:15px;background:linear-gradient(135deg,#182b38,#13202b);border:1px solid #2c4653;box-shadow:0 10px 25px #0002;color:#edf5f7}
+.hero:after{color:#25d78c0b}.eyebrow{color:#35d99a;font-size:8px;letter-spacing:1.5px}
+.hero h1{margin-top:9px;font-size:21px;line-height:1.25;color:#f2f8fa}.hero h1 span{color:#38dda0}
+.hero p{margin-top:8px;color:#9eb0bd;font-size:10px;line-height:1.6}
+.section-title{margin:15px 2px 8px;color:#a9bdc8;font-size:9px;letter-spacing:1.3px}
+.status-grid,.metrics{gap:7px}
+.status-card,.metric,.panel{background:#141f2a;border:1px solid #293a49;border-radius:12px;color:#edf5f7;box-shadow:0 7px 18px #0002}
+.status-card{padding:12px}.status-card small,.metric small{color:#8fa3b2;font-size:7px;letter-spacing:.8px}
+.status-card strong,.metric strong{color:#39d99a;font-size:10px}
+.metric{padding:12px 10px}.metric strong{font-size:12px}
+.panel{padding:15px;margin-top:9px}.panel-heading{color:#39d99a;font-size:9px;letter-spacing:1px;margin-bottom:14px}
+.signal-direction{font-size:32px;margin:4px 0 10px;text-shadow:none}
+.signal-row{padding:9px 0;border-bottom:1px solid #263441;font-size:10px;color:#e9f1f4}
+.signal-row span{color:#91a4b2}.signal-row strong{color:#f2f8fa}
+.info-item{padding:12px;background:#101a24;border:1px solid #293a49;border-radius:10px}
+.info-item small{color:#8fa3b2;font-size:8px}.info-item strong{color:#eaf3f6;font-size:10px}
+.actions{gap:7px;margin:11px 0}
+.action-button{padding:13px 9px;border-radius:11px;background:#20c982;border-color:#20c982;color:#061b14;font-size:9px}
+.action-button.secondary{background:#182532;color:#d9e8ed;border-color:#304252}
+.note,.last-update{color:#91a4b2;font-size:9px;line-height:1.6}
+#newSignalFeedback{padding:10px 12px;border:1px solid #2c5145;border-radius:10px;background:#132b25;color:#b9efd8}
+.app-tabs{position:fixed;z-index:80;left:0;right:0;bottom:0;width:100%;margin:0;padding:8px max(3%,calc((100% - 520px)/2)) calc(8px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,1fr);gap:7px;background:#101923f5;border-top:1px solid #2b3b49;backdrop-filter:blur(18px)}
+.app-tabs a{padding:11px 4px;border:1px solid transparent;border-radius:10px;background:#182532;color:#a9bdc8;font-size:8px;letter-spacing:.6px}
+.app-tabs a:first-child{color:#39d99a;background:#19352d;border-color:#28634d}
+.chart-frame{border:1px solid #293a49;border-radius:12px}
+footer{padding:18px 10px;color:#7e929f;border-color:#263544;font-size:8px}
+@media(max-width:700px){
+ .topbar{padding:9px 3%}.brand{font-size:14px}.container{padding-top:11px;padding-bottom:110px}
+ .hero{padding:16px 14px}.hero h1{font-size:20px}
+ .status-grid{grid-template-columns:repeat(2,1fr)}.metrics{grid-template-columns:repeat(2,1fr)}
+ .status-card{padding:10px}.action-button{flex:1 1 100%}
+}
+
 </style>
 </head>
 
@@ -305,12 +353,12 @@ body{background:radial-gradient(ellipse at 50% 0%,#233b32 0%,#0a1114 58%);color:
 
     <section id="dashboard" class="page active">
       <div class="hero">
-        <div class="eyebrow">ELITEPIPS TERMINAL • XAUUSD • PAMJE LIVE E TREGUT</div>
-        <h1>INSTITUCIONAL <span>ARI</span> ANALIZA</h1>
-        <p>Inteligjencë profesionale e tregut • Analizë në disa intervale • Mundësi të përzgjedhura • Ekzekutim manual në MT5</p>
+        <div class="eyebrow">ELITEPIPS • TERMINAL LIVE • XAUUSD</div>
+        <h1>TERMINALI I <span>ARTË</span></h1>
+        <p>Analizë e tregut në kohë reale • Sinjale XAUUSD M5 • Ekzekutim manual në MT5</p>
       </div>
 
-      <h2 class="section-title">LIDHJET AKTIVE TË SISTEMIT</h2>
+      <h2 class="section-title">STATUSI I SISTEMIT</h2>
       <div class="status-grid">
         <div class="status-card"><small>STATUSI I ROBOTIT</small><strong id="botStatus">DUKE KONTROLLUAR...</strong></div>
         <div class="status-card"><small>DISCORD</small><strong id="discordStatus">DUKE KONTROLLUAR...</strong></div>
@@ -339,7 +387,7 @@ body{background:radial-gradient(ellipse at 50% 0%,#233b32 0%,#0a1114 58%);color:
         <p class="note">Çmimi live vjen nga Biquote dhe mund të ndryshojë nga VT Markets. Ky transmetim përditëson vetëm kuotën në panel; motori i sinjaleve aktualisht vazhdon analizën e qirinjve sipas ciklit të tij 1-minutësh.</p>
       </div>
 
-      <h2 class="section-title">MONITORIMI I REZULTATEVE</h2>
+      <h2 class="section-title">STATISTIKAT E SINJALEVE</h2>
       <div class="metrics">
         <div class="metric"><small>SINJALE TË REGJISTRUARA</small><strong id="perfSignals">--</strong></div>
         <div class="metric"><small>TREGTIME MT5 TË MBYLLURA</small><strong id="perfClosed">--</strong></div>
@@ -373,7 +421,7 @@ body{background:radial-gradient(ellipse at 50% 0%,#233b32 0%,#0a1114 58%);color:
       </div>
       <p class="note" id="newSignalFeedback">Shtyp “SINJAL I RI” për analizë të menjëhershme XAUUSD në M5. Ekzekutimi bëhet vetëm manualisht në MT5.</p>
 
-      <h2 class="section-title">DETAJET E SISTEMIT</h2>
+      <h2 class="section-title">INFORMACIONI I TERMINALIT</h2>
       <div class="panel">
         <div class="panel-heading"><span>INFORMACIONI I MOTORIT</span><span class="online">● TERMINAL</span></div>
         <div class="info-grid">
