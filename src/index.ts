@@ -1,9 +1,9 @@
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - M5 DIRECT INTELLIGENCE 7.0
+ * QUANTUM GOLD - M1 DIRECT INTELLIGENCE 7.0
  *
  * H1: Structured Market Regime
- * M5: Liquidity Sweep + Confirmed BOS + Displacement + FVG Retest
+ * M1: Liquidity Sweep + Confirmed BOS + Displacement + FVG Retest
  * M15 is not required for signal entry.
  *
  * Live USD high-impact economic calendar
@@ -42,7 +42,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  STRATEGY: "QUANTUM GOLD - M5 DIRECT INTELLIGENCE 7.0",
+  STRATEGY: "QUANTUM GOLD - M1 FAST SCALPING INTELLIGENCE 8.0",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
@@ -57,7 +57,7 @@ const CONFIG = {
   PENDING_DISCORD_PREFIX: "elite:discord:pending:"
 };
 
-type Timeframe = "1h" | "15m" | "5m";
+type Timeframe = "1h" | "1m" | "1m";
 
 interface Quote {
   bid: number;
@@ -321,8 +321,7 @@ async function fetchCandles(
 
   const timeframeSeconds: Record<Timeframe, number> = {
     "1h": 3600,
-    "15m": 900,
-    "5m": 300
+    "1m": 60
   };
 
   for (const row of rows) {
@@ -357,8 +356,7 @@ async function fetchCandles(
 
   const maxAge: Record<Timeframe, number> = {
     "1h": 7200,
-    "15m": 1800,
-    "5m": 600
+    "1m": 180
   };
 
   const ageSeconds = now - latest.timestamp;
@@ -870,7 +868,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "WAIT",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: result.reason,
       spread
     });
@@ -914,7 +912,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "WAIT",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: "DUPLICATE SIGNAL BLOCKED",
       spread
     });
@@ -941,7 +939,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "WAIT",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: "DUPLICATE SIGNAL BLOCKED",
       spread
     });
@@ -977,7 +975,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "SIGNAL",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: result.reason,
       spread,
       signal
@@ -1025,7 +1023,7 @@ async function processEngineResult(
   await deliverPendingDiscord(env, pendingKey);
 }
 
-function deriveM5Bias(candles: Candle[]): "BUY" | "SELL" | null {
+function deriveM1Bias(candles: Candle[]): "BUY" | "SELL" | null {
   const now = Math.floor(Date.now() / 1000);
   const closed = candles
     .filter(c =>
@@ -1052,7 +1050,13 @@ function deriveM5Bias(candles: Candle[]): "BUY" | "SELL" | null {
   const momentum = (latest.close - prior.close) / prior.close;
   if (momentum > 0.00005) return "BUY";
   if (momentum < -0.00005) return "SELL";
-  return null;
+  // Always provide a best-effort M1 directional bias when valid candles exist.
+  // This is a bias only, not a confirmed entry or a profit guarantee.
+  const last = recent[recent.length - 1];
+  if (last.close > last.open) return "BUY";
+  if (last.close < last.open) return "SELL";
+  const previous = recent[recent.length - 2];
+  return last.close >= previous.close ? "BUY" : "SELL";
 }
 
 async function runEngine(env: Env): Promise<unknown> {
@@ -1069,25 +1073,25 @@ async function runEngine(env: Env): Promise<unknown> {
           ? news.reason
           : null;
 
-    // M5 direction is calculated independently from quote/H1 availability.
+    // M1 direction is calculated independently from quote/H1 availability.
     // Missing quote data must not suppress a directional read, but it must
     // never produce an actionable entry, SL or TP.
-    const [h1Result, m5Result, quoteResult] = await Promise.allSettled([
+    const [h1Result, m1Result, quoteResult] = await Promise.allSettled([
       fetchCandles(env, "1h"),
-      fetchCandles(env, "5m"),
+      fetchCandles(env, "1m"),
       fetchQuote(env)
     ]);
 
-    if (m5Result.status !== "fulfilled") {
-      throw new Error("M5 DATA UNAVAILABLE: " + String(m5Result.reason));
+    if (m1Result.status !== "fulfilled") {
+      throw new Error("M1 DATA UNAVAILABLE: " + String(m1Result.reason));
     }
 
-    const m5 = m5Result.value;
-    const direction = deriveM5Bias(m5);
+    const m1 = m1Result.value;
+    const direction = deriveM1Bias(m1);
     if (!direction) {
       return {
         status: "DIRECTION_UNAVAILABLE",
-        reason: "M5 nuk jep drejtim të qartë nga qirinjtë e mbyllur.",
+        reason: "M1 nuk jep drejtim të qartë nga qirinjtë e mbyllur.",
         direction: null,
         directionType: "UNCONFIRMED",
         signal: null
@@ -1107,7 +1111,7 @@ async function runEngine(env: Env): Promise<unknown> {
         status: "DIRECTION_ONLY",
         reason: blockers.join(" • "),
         direction,
-        directionType: "M5_DIRECTIONAL_BIAS",
+        directionType: "M1_DIRECTIONAL_BIAS",
         bid: quote?.bid ?? null,
         ask: quote?.ask ?? null,
         spread: quote?.spread ?? null,
@@ -1120,7 +1124,7 @@ async function runEngine(env: Env): Promise<unknown> {
 
     const result = generateSignal({
       h1,
-      m5,
+      m1,
       spread: quote.spread,
       bid: quote.bid,
       ask: quote.ask
@@ -1132,7 +1136,7 @@ async function runEngine(env: Env): Promise<unknown> {
       status: result.signal ? "SIGNAL" : "DIRECTION_ONLY",
       reason: result.reason,
       direction: result.signal?.direction ?? direction,
-      directionType: result.signal ? "CONFIRMED_SIGNAL" : "M5_DIRECTIONAL_BIAS",
+      directionType: result.signal ? "CONFIRMED_SIGNAL" : "M1_DIRECTIONAL_BIAS",
       bid: quote.bid,
       ask: quote.ask,
       spread: quote.spread,
@@ -1153,7 +1157,7 @@ async function runEngine(env: Env): Promise<unknown> {
       timestamp: new Date().toISOString(),
       symbol: CONFIG.SYMBOL,
       status: quoteUnavailable ? "WAIT" : "ERROR",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: errorMessage
     };
 
@@ -1227,7 +1231,7 @@ async function handleRequest(
       newsFilter: Boolean(env.TRADING_ECONOMICS_API_KEY),
       newsSource: env.TRADING_ECONOMICS_API_KEY ? "TRADING_ECONOMICS" : "NOT_CONFIGURED",
       newsEvents: [],
-      timeframes: ["H1", "M5"],
+      timeframes: ["H1", "M1"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
       duplicateProtection: true,
