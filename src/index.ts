@@ -47,6 +47,8 @@ const CONFIG = {
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
   ANALYSIS_LIMIT: 50,
+  ANALYSIS_REPEAT_INTERVAL_SECONDS: 15 * 60,
+  MAX_QUOTE_AGE_SECONDS: 60,
   MAX_SPREAD: 0.75,
   MIN_CANDLES: 120,
   SIGNAL_TTL: 60 * 60 * 24 * 30,
@@ -155,11 +157,14 @@ function base64UrlEncode(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
 }
 
-function base64UrlDecode(value: string): Uint8Array {
+function base64UrlDecode(value: string): ArrayBuffer {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
   const binary = atob(padded);
-  return Uint8Array.from(binary, character => character.charCodeAt(0));
+  return Uint8Array.from(
+    binary,
+    character => character.charCodeAt(0)
+  ).buffer as ArrayBuffer;
 }
 
 async function getAccessSigningKey(env: Env): Promise<CryptoKey> {
@@ -375,8 +380,10 @@ async function fetchCandles(
  * SELL uses BID.
  */
 async function fetchQuote(env: Env): Promise<Quote> {
+  // Request the last quote so a closed feed can be diagnosed cleanly,
+  // but never use it for a signal unless its source timestamp is fresh.
   const url =
-    `${getBaseUrl(env)}/${CONFIG.SYMBOL}?allowStale=false`;
+    `${getBaseUrl(env)}/${CONFIG.SYMBOL}?allowStale=true`;
 
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
@@ -390,6 +397,29 @@ async function fetchQuote(env: Env): Promise<Quote> {
   }
 
   const payload: any = await response.json();
+  const quoteTimestamp = normalizeTime(payload?.timestamp ?? payload?.time);
+  if (!quoteTimestamp) {
+    throw new Error("LIVE QUOTE UNAVAILABLE: SOURCE TIMESTAMP MISSING");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const ageSeconds = now - quoteTimestamp;
+  const quoteState = String(
+    response.headers.get("X-Quote-State") ??
+    payload?.marketState ??
+    payload?.quoteState ??
+    ""
+  ).toLowerCase();
+
+  if (
+    quoteState === "closed" ||
+    ageSeconds < -60 ||
+    ageSeconds > CONFIG.MAX_QUOTE_AGE_SECONDS
+  ) {
+    throw new Error(
+      `LIVE QUOTE UNAVAILABLE: ${quoteState === "closed" ? "MARKET CLOSED" : `QUOTE AGE ${ageSeconds}s (MAX ${CONFIG.MAX_QUOTE_AGE_SECONDS}s)`}`
+    );
+  }
 
   const bid = Number(payload?.bid ?? payload?.data?.bid);
   const ask = Number(payload?.ask ?? payload?.data?.ask);
@@ -421,16 +451,36 @@ async function saveAnalysis(
   env: Env,
   record: AnalysisRecord
 ): Promise<void> {
+  const indexKey = "elite:analysis:index";
+  const existing =
+    await env.SIGNAL_KV.get<string[]>(indexKey, "json") || [];
+
+  // Keep the analysis history useful without writing the same WAIT/ERROR
+  // reason on every scheduled scan. Confirmed SIGNAL records are never throttled.
+  if (record.status !== "SIGNAL" && existing.length > 0) {
+    const previous = await env.SIGNAL_KV.get<AnalysisRecord>(
+      `elite:analysis:${existing[0]}`,
+      "json"
+    );
+    const previousTime = previous ? Date.parse(previous.timestamp) : NaN;
+    const elapsedSeconds = (Date.now() - previousTime) / 1000;
+    if (
+      previous &&
+      previous.status === record.status &&
+      previous.reason === record.reason &&
+      Number.isFinite(elapsedSeconds) &&
+      elapsedSeconds >= 0 &&
+      elapsedSeconds < CONFIG.ANALYSIS_REPEAT_INTERVAL_SECONDS
+    ) {
+      return;
+    }
+  }
+
   await env.SIGNAL_KV.put(
     `elite:analysis:${record.id}`,
     JSON.stringify(record),
     { expirationTtl: CONFIG.SIGNAL_TTL }
   );
-
-  const indexKey = "elite:analysis:index";
-
-  const existing =
-    await env.SIGNAL_KV.get<string[]>(indexKey, "json") || [];
 
   const updated = [
     record.id,
@@ -1050,28 +1100,36 @@ async function runEngine(env: Env): Promise<unknown> {
       signal: result.signal || null
     };
   } catch (error) {
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : "UNKNOWN ENGINE ERROR";
+    const quoteUnavailable =
+      /LIVE QUOTE UNAVAILABLE|QUOTE AGE|QUOTE TIMESTAMP MISSING/i.test(errorMessage);
     const record: AnalysisRecord = {
       id: `${Date.now()}-${crypto.randomUUID()}`,
       timestamp: new Date().toISOString(),
       symbol: CONFIG.SYMBOL,
-      status: "ERROR",
+      status: quoteUnavailable ? "WAIT" : "ERROR",
       timeframe: "M5",
-      reason:
-        error instanceof Error
-          ? error.message
-          : "UNKNOWN ENGINE ERROR"
+      reason: errorMessage
     };
 
-    await saveAnalysis(env, record);
+    // Persistence is best-effort: a KV quota error must not turn a clear
+    // WAIT/ERROR response into another HTTP 500 for the dashboard.
+    try {
+      await saveAnalysis(env, record);
+      await saveLatestResult(env, {
+        status: record.status,
+        reason: record.reason,
+        timestamp: record.timestamp,
+        signal: null
+      });
+    } catch (persistenceError) {
+      console.error("Analysis persistence failed:", persistenceError);
+    }
 
-    await saveLatestResult(env, {
-      status: "ERROR",
-      reason: record.reason,
-      timestamp: record.timestamp,
-      signal: null
-    });
-
-    console.error("Engine error:", error);
+    console.error("Engine result:", error);
 
     return record;
   } finally {

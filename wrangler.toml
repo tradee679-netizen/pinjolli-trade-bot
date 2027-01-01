@@ -20,4 +20,4 @@ tag = "v1"
 new_sqlite_classes = ["SignalDedupe"]
 
 [triggers]
-crons = ["* * * * *"]
+crons = ["*/5 * * * *"]
