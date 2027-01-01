@@ -1102,7 +1102,8 @@ async function handleRequest(
       body && typeof body === "object" && "code" in body
         ? String((body as { code?: unknown }).code ?? "")
         : "";
-    const authorized = code.length > 0 && code === env.ELITEPIPS_ACCESS_CODE;
+    const configuredCode = env.ELITEPIPS_ACCESS_CODE.trim();
+    const authorized = code.length > 0 && code === configuredCode;
     if (!authorized) return json({ authorized: false });
     const sessionToken = await createAccessSessionToken(env);
     return json({
