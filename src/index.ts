@@ -1102,7 +1102,7 @@ async function runEngine(env: Env): Promise<unknown> {
       !quote ? "LIVE QUOTE UNAVAILABLE" : null
     ].filter((reason): reason is string => Boolean(reason));
 
-    if (blockers.length) {
+    if (newsBlockedReason || !h1 || !quote) {
       return {
         status: "DIRECTION_ONLY",
         reason: blockers.join(" • "),
