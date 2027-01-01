@@ -1,6 +1,6 @@
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 6.0
+ * QUANTUM GOLD - M5 DIRECT INTELLIGENCE 7.0
  *
  * H1: Structured Market Regime
  * M5: Liquidity Sweep + Confirmed BOS + Displacement + FVG Retest
@@ -1074,7 +1074,6 @@ async function runEngine(env: Env): Promise<unknown> {
 
     const result = generateSignal({
       h1,
-      m15: [],
       m5,
       spread: quote.spread,
       bid: quote.bid,
