@@ -448,6 +448,19 @@ button:focus-visible{outline-color:#ff1744!important}
 footer{border-color:#ff174433!important;color:#a98290!important}
 .app-tabs a.active{background:#350b1b!important}
 
+
+/* M1 signal scan/result motion */
+#signalPanel{position:relative;overflow:hidden;isolation:isolate}
+#signalPanel.scanning:before{content:"";position:absolute;inset:-45% -20%;z-index:-1;background:linear-gradient(110deg,transparent 38%,#27d88925 48%,#27d88980 50%,#27d88925 52%,transparent 62%);animation:epScan 1.35s linear infinite}
+#signalPanel.scanning{border-color:#27d889;box-shadow:0 0 0 1px #27d88955,0 0 35px #27d88930}
+#signalPanel.result-buy{animation:epBuy .8s ease}
+#signalPanel.result-sell{animation:epSell .8s ease}
+#signal.scanning{animation:epPulse .8s ease-in-out infinite}
+#signal.buy{text-shadow:0 0 18px #27d88988}#signal.sell{text-shadow:0 0 18px #ff647488}
+@keyframes epScan{from{transform:translateX(-35%) rotate(8deg)}to{transform:translateX(35%) rotate(8deg)}}
+@keyframes epPulse{50%{opacity:.35;transform:scale(.97)}}
+@keyframes epBuy{0%{box-shadow:0 0 0 0 #27d88988}100%{box-shadow:0 0 0 14px transparent}}
+@keyframes epSell{0%{box-shadow:0 0 0 0 #ff647488}100%{box-shadow:0 0 0 14px transparent}}
 </style>
 </head>
 
@@ -501,7 +514,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
       <div class="hero">
         <div class="eyebrow">ELITEPIPS • TERMINAL LIVE • XAUUSD</div>
         <h1>TERMINALI I <span>ARTË</span></h1>
-        <p>Analizë e tregut në kohë reale • Sinjale XAUUSD M5 • Ekzekutim manual në MT5</p>
+        <p>Analizë e tregut në kohë reale • Sinjale XAUUSD M1 • Ekzekutim manual në MT5</p>
       </div>
 
       <h2 class="section-title">STATUSI I SISTEMIT</h2>
@@ -517,7 +530,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
       <h2 class="section-title">KONFIGURIMI I MOTORIT</h2>
       <div class="metrics">
         <div class="metric"><small>STRATEGJIA AKTIVE</small><strong id="strategy">--</strong></div>
-        <div class="metric"><small>INTERVALET KOHORE</small><strong id="timeframes">H1 / M15 / M5</strong></div>
+        <div class="metric"><small>INTERVALET KOHORE</small><strong id="timeframes">H1 / M1</strong></div>
         <div class="metric"><small>KUFIIRI DITOR I SINJALEVE</small><strong id="dailyLimit">--</strong></div>
       </div>
 
@@ -545,8 +558,8 @@ footer{border-color:#ff174433!important;color:#a98290!important}
       <p class="note">Rezultatet MT5 shfaqen vetëm pasi tregtimet e mbyllura regjistrohen manualisht. Nuk ka sinkronizim automatik me brokerin.</p>
 
       <div class="panel" id="signalPanel">
-        <div class="signal-kicker">ELITEPIPS • XAUUSD • M5 LIVE</div>
-        <div class="signal-direction" id="signal" aria-live="polite">PRIT</div>
+        <div class="signal-kicker">ELITEPIPS • XAUUSD • M1 LIVE</div>
+        <div class="signal-direction" id="signal" aria-live="polite">DREJTIMI NUK U KONFIRMUA</div>
         <div class="signal-caption" id="signalReason">Gati për analizë të re të tregut</div>
         <div class="live-strip">
           <span>ÇMIMI LIVE</span><strong id="liveBid">--</strong>
@@ -558,7 +571,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
         <div class="signal-progress" id="newSignalFeedback" aria-live="polite">Shtyp butonin për të analizuar kushtet aktuale të XAUUSD.</div>
         <div class="signal-hidden" aria-hidden="true">
           <span id="entry">--</span><span id="sl">--</span><span id="tp1">--</span><span id="tp2">--</span>
-          <span id="rr">--</span><span id="score">--</span><span id="signalTimeframe">M5</span><span id="signalTime">--</span>
+          <span id="rr">--</span><span id="score">--</span><span id="signalTimeframe">M1</span><span id="signalTime">--</span>
           <span id="liveSpread">--</span><span id="liveQuoteTime">--</span>
         </div>
       </div>
@@ -572,7 +585,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
         <div class="info-grid">
           <div class="info-item"><small>MOTORI I STRATEGJISË</small><strong id="strategyInfo">Duke ngarkuar...</strong></div>
           <div class="info-item"><small>TREGU</small><strong>ARI / XAUUSD</strong></div>
-          <div class="info-item"><small>ANALIZA</small><strong>H1 • M15 • M5</strong></div>
+          <div class="info-item"><small>ANALIZA</small><strong>H1 • M1</strong></div>
           <div class="info-item"><small>EKZEKUTIMI</small><strong>VETËM MT5 MANUAL</strong></div>
           <div class="info-item"><small>NJOFTIMET DISCORD</small><strong id="discordInfo">Duke kontrolluar...</strong></div>
           <div class="info-item"><small>BAZA E TË DHËNAVE</small><strong id="kvInfo">Duke kontrolluar...</strong></div>
@@ -593,7 +606,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
         <div class="chart-frame">
           <iframe
             title="TradingView XAUUSD Chart"
-            src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&interval=15&hidesidetoolbar=0&symboledit=1&saveimage=1&toolbarbg=08170d&theme=dark&style=1&timezone=Etc%2FUTC&withdateranges=1&hideideas=1&locale=en"
+            src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&interval=1&hidesidetoolbar=0&symboledit=1&saveimage=1&toolbarbg=08170d&theme=dark&style=1&timezone=Etc%2FUTC&withdateranges=1&hideideas=1&locale=en"
             loading="lazy"
             allowfullscreen>
           </iframe>
@@ -732,10 +745,10 @@ function updateSignal(result){
   if(!result||typeof result!=="object")return;
 
   const direction=String(
-    result.direction||result.signal||result.action||result.status||"PRIT"
+    result.direction||result.signal||result.action||result.status||""
   ).toUpperCase();
 
-  $("signal").textContent=direction.includes("BUY")?"BUY 👆🏻":direction.includes("SELL")?"SELL 👇🏻":(direction.includes("PRIT")||direction.includes("WAIT"))?"WAIT":direction;
+  $("signal").textContent=direction.includes("BUY")?"BUY 👆🏻":direction.includes("SELL")?"SELL 👇🏻":"DREJTIMI NUK U KONFIRMUA";
   $("signal").className="signal-direction";
 
   if(direction.includes("BUY"))$("signal").classList.add("buy");
@@ -747,7 +760,7 @@ function updateSignal(result){
   $("tp2").textContent=value(result.takeProfit2??result.tp2);
   $("rr").textContent=value(result.riskReward);
   $("score").textContent=value(result.score);
-  $("signalTimeframe").textContent=value(result.timeframe||"H1 / M15 / M5");
+  $("signalTimeframe").textContent=value(result.timeframe||"M1");
   $("signalReason").textContent=value(result.reason||result.message||result.status);
 
   if(result.timestamp){
@@ -869,11 +882,14 @@ async function runInstantSignal(){
     return;
   }
   button.disabled=true;
-  button.textContent="⏳ PO ANALIZOHET TREGU...";
-  $("signal").textContent="ANALIZË";
-  $("signal").className="signal-direction";
-  $("signalReason").textContent="Po kontrollohen të dhënat e fundit XAUUSD për sinjal M5.";
-  $("newSignalFeedback").textContent="Kërkesa u dërgua te motori. Po verifikohen të dhënat dhe konfirmimet H1 / M15 / M5...";
+  const panel=$("signalPanel");
+  panel.classList.remove("result-buy","result-sell");
+  panel.classList.add("scanning");
+  button.textContent="◉ PO SKANOHET M1...";
+  $("signal").textContent="SKANIM";
+  $("signal").className="signal-direction scanning";
+  $("signalReason").textContent="Po analizohet drejtimi dhe struktura e XAUUSD në M1.";
+  $("newSignalFeedback").textContent="SKANIM LIVE • FILTRI H1 • KONFIRMIMI M1...";
   try{
     const response=await fetch(API+"/api/run",{
       method:"POST",
@@ -883,33 +899,52 @@ async function runInstantSignal(){
         "Authorization":"Bearer "+sessionToken
       }
     });
-    const payload=await response.json();
+    let payload;
+    try{payload=await response.json();}
+    catch{throw new Error("Serveri ktheu përgjigje të pavlefshme. Provo përsëri pas pak.");}
     if(response.status===401){
       localStorage.removeItem("elitepipsAccessSession");
       localStorage.removeItem("elitepipsAccessGranted");
-      throw new Error("Sesioni ka skaduar. Rifresko faqen dhe fut përsëri kodin AR2008BRI.");
+      throw new Error("Sesioni ka skaduar. Rifresko faqen dhe verifiko përsëri hyrjen.");
     }
     if(!response.ok)throw new Error((payload.error||"Gabim serveri")+" (HTTP "+response.status+")");
+    panel.classList.remove("scanning");
+    $("signal").classList.remove("scanning");
     if(payload.status==="SIGNAL"&&payload.signal){
+      panel.classList.add(payload.signal.direction==="BUY"?"result-buy":"result-sell");
       updateSignal({
         ...payload.signal,
         status:"SIGNAL",
         reason:payload.reason,
         timestamp:new Date(payload.signal.createdAt*1000).toISOString()
       });
-      $("newSignalFeedback").textContent="SINJALI U KONFIRMUA • XAUUSD M5. Verifiko kuotën dhe kushtet në MT5 përpara çdo hyrjeje.";
-    }else{
+      $("newSignalFeedback").textContent="SINJALI U KONFIRMUA • XAUUSD M1. Verifiko kuotën dhe kushtet në MT5 përpara çdo hyrjeje.";
+    }else if(payload.direction==="BUY"||payload.direction==="SELL"){
+      panel.classList.add(payload.direction==="BUY"?"result-buy":"result-sell");
       updateSignal({
-        status:payload.status||"PRIT",
-        reason:payload.reason||"Nuk u konfirmua konfigurim i vlefshëm."
+        direction:payload.direction,
+        timeframe:"M1",
+        reason:"ORIENTIMI I MOMENTIT M1 • NUK ËSHTË HYRJE E KONFIRMUAR"
       });
-      $("newSignalFeedback").textContent="NUK KA SINJAL: "+(payload.reason||"Kushtet nuk janë konfirmuar. Mos hy me detyrim.");
+      $("newSignalFeedback").textContent="DREJTIMI M1: "+payload.direction+" • Entry/SL/TP shfaqen vetëm kur konfirmohet konfigurimi i plotë.";
+    }else{
+      $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+      $("signal").className="signal-direction";
+      $("signalReason").textContent=payload.reason||"Të dhënat M1 nuk mjaftuan për drejtim të besueshëm.";
+      $("newSignalFeedback").textContent="Nuk u krijua hyrje. Kontrollo të dhënat live dhe provo përsëri.";
     }
     await loadPerformance();
     $("lastUpdate").textContent="Analizë e re: "+new Date().toLocaleString("sq-AL");
   }catch(error){
-    $("newSignalFeedback").textContent="ANALIZA DËSHTOI: "+error.message;
+    $("signalPanel").classList.remove("scanning","result-buy","result-sell");
+    $("signal").classList.remove("scanning");
+    $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+    $("signal").className="signal-direction";
+    const detail=error instanceof Error?error.message:"Gabim i panjohur";
+    $("signalReason").textContent="Analiza nuk u verifikua: "+detail;
+    $("newSignalFeedback").textContent="Nuk u krijua sinjal i ri. Kontrollo të dhënat M1 dhe lidhjen live përpara se të provosh përsëri.";
   }finally{
+    $("signalPanel").classList.remove("scanning");
     button.disabled=false;
     button.textContent="⚡ SINJAL I RI";
   }
@@ -932,12 +967,12 @@ async function loadData(){
     $("providerStatus").textContent=value(h.provider||"BIQUOTE");
     $("strategy").textContent=value(h.strategy||"--");
     $("strategyInfo").textContent=value(h.strategy||"--");
-    $("timeframes").textContent=Array.isArray(h.timeframes)?h.timeframes.join(" / "):"H1 / M15 / M5";
+    $("timeframes").textContent=Array.isArray(h.timeframes)?h.timeframes.join(" / ") :"H1 / M1";
     $("dailyLimit").textContent=value(h.dailySignalLimit??h.dailyLimit??"--");
     $("discordInfo").textContent=h.discord===true?"AKTIV":"JOAKTIV";
     $("kvInfo").textContent=h.kv===true?"AKTIV":"JOAKTIV";
   }catch(e){
-    $("botStatus").textContent="● GABIM LIDHJEJE";
+    $("botStatus").textContent="● LIDHJA NUK U KONFIRMUA";
     $("botStatus").className="offline";
   }
 
@@ -948,12 +983,12 @@ async function loadData(){
 
     if(result)updateSignal(result);
     else{
-      $("signal").textContent="PRIT";
-      $("signalReason").textContent="Nuk ka sinjal aktualisht";
+      $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+      $("signalReason").textContent="Nuk ka drejtim M1 të konfirmuar nga të dhënat e fundit.";
     }
   }catch(e){
-    $("signal").textContent="PRIT";
-    $("signalReason").textContent="Pika e sinjalit nuk është e disponueshme";
+    $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+    $("signalReason").textContent="Të dhënat e sinjalit nuk janë të disponueshme.";
   }
 
   await loadPerformance();

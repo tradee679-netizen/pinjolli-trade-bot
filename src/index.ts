@@ -1,10 +1,10 @@
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE 6.0
+ * QUANTUM GOLD - M1 DIRECT INTELLIGENCE 7.0
  *
  * H1: Structured Market Regime
- * M15: Liquidity Sweep + Confirmed BOS
- * M5: Displacement + FVG + Retest + Rejection
+ * M1: Liquidity Sweep + Confirmed BOS + Displacement + FVG Retest
+ * M15 is not required for signal entry.
  *
  * Live USD high-impact economic calendar
  * XAUUSD | MANUAL MT5 ONLY
@@ -42,7 +42,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 6.0",
+  STRATEGY: "QUANTUM GOLD - M1 FAST SCALPING INTELLIGENCE 8.0",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
@@ -50,14 +50,15 @@ const CONFIG = {
   ANALYSIS_REPEAT_INTERVAL_SECONDS: 15 * 60,
   MAX_QUOTE_AGE_SECONDS: 60,
   MAX_SPREAD: 0.75,
-  MIN_CANDLES: 120,
+  MIN_H1_CANDLES: 120,
+  MIN_M1_DIRECTION_CANDLES: 21,
   SIGNAL_TTL: 60 * 60 * 24 * 30,
   DEDUPE_TTL: 60 * 60 * 6,
   PENDING_DISCORD_TTL: 60 * 60 * 24,
   PENDING_DISCORD_PREFIX: "elite:discord:pending:"
 };
 
-type Timeframe = "1h" | "15m" | "5m";
+type Timeframe = "1h" | "1m";
 
 interface Quote {
   bid: number;
@@ -321,8 +322,7 @@ async function fetchCandles(
 
   const timeframeSeconds: Record<Timeframe, number> = {
     "1h": 3600,
-    "15m": 900,
-    "5m": 300
+    "1m": 60
   };
 
   for (const row of rows) {
@@ -346,10 +346,15 @@ async function fetchCandles(
     (a, b) => a.timestamp - b.timestamp
   );
 
-  if (candles.length < CONFIG.MIN_CANDLES) {
+  const minimumCandles =
+    timeframe === "1h"
+      ? CONFIG.MIN_H1_CANDLES
+      : CONFIG.MIN_M1_DIRECTION_CANDLES;
+
+  if (candles.length < minimumCandles) {
     throw new Error(
       `${timeframe}: INSUFFICIENT VALID CANDLES ` +
-      `(${candles.length}/${CONFIG.MIN_CANDLES})`
+      `(${candles.length}/${minimumCandles})`
     );
   }
 
@@ -357,8 +362,7 @@ async function fetchCandles(
 
   const maxAge: Record<Timeframe, number> = {
     "1h": 7200,
-    "15m": 1800,
-    "5m": 600
+    "1m": 180
   };
 
   const ageSeconds = now - latest.timestamp;
@@ -870,7 +874,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "WAIT",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: result.reason,
       spread
     });
@@ -914,7 +918,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "WAIT",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: "DUPLICATE SIGNAL BLOCKED",
       spread
     });
@@ -941,7 +945,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "WAIT",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: "DUPLICATE SIGNAL BLOCKED",
       spread
     });
@@ -977,7 +981,7 @@ async function processEngineResult(
       timestamp,
       symbol: CONFIG.SYMBOL,
       status: "SIGNAL",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: result.reason,
       spread,
       signal
@@ -1025,6 +1029,74 @@ async function processEngineResult(
   await deliverPendingDiscord(env, pendingKey);
 }
 
+function deriveM1Bias(candles: Candle[]): "BUY" | "SELL" | null {
+  const now = Math.floor(Date.now() / 1000);
+  const closed = candles
+    .filter(c =>
+      c.isOpen !== true &&
+      Number.isFinite(c.timestamp) &&
+      c.timestamp + 60 <= now &&
+      Number.isFinite(c.close) && c.close > 0 &&
+      Number.isFinite(c.open) && c.open > 0
+    )
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  if (closed.length < 21) return null;
+
+  const recent = closed.slice(-21);
+  const fast = recent.slice(-9);
+  const fastMean = fast.reduce((sum, c) => sum + c.close, 0) / fast.length;
+  const slowMean = recent.reduce((sum, c) => sum + c.close, 0) / recent.length;
+  const relativeGap = (fastMean - slowMean) / slowMean;
+
+  const latest = recent[recent.length - 1];
+  const prior = recent[recent.length - 5];
+  const momentum = (latest.close - prior.close) / prior.close;
+
+  // Combine short-term trend, five-minute momentum and recent candle pressure.
+  // This always selects the stronger side when valid closed M1 data exists;
+  // it is a directional bias, never a standalone trade-entry confirmation.
+  let buyScore = 0;
+  let sellScore = 0;
+
+  if (relativeGap > 0.00003) buyScore += 3;
+  else if (relativeGap < -0.00003) sellScore += 3;
+
+  if (momentum > 0.00005) buyScore += 3;
+  else if (momentum < -0.00005) sellScore += 3;
+
+  const pressure = recent.slice(-5).reduce((score, candle, index) => {
+    const weight = index + 1;
+    if (candle.close > candle.open) return score + weight;
+    if (candle.close < candle.open) return score - weight;
+    return score;
+  }, 0);
+
+  if (pressure > 0) buyScore += 2;
+  else if (pressure < 0) sellScore += 2;
+
+  if (latest.close > latest.open) buyScore += 1;
+  else if (latest.close < latest.open) sellScore += 1;
+
+  if (buyScore !== sellScore) {
+    return buyScore > sellScore ? "BUY" : "SELL";
+  }
+
+  // Deterministic tie-break: use the net move across the 21 closed candles.
+  const netMove = latest.close - recent[0].close;
+  if (netMove !== 0) return netMove > 0 ? "BUY" : "SELL";
+
+  // If the latest candle is flat, use the most recent non-flat candle
+  // in the lookback. Completely flat data has no defensible direction.
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const candle = recent[i];
+    if (candle.close !== candle.open) {
+      return candle.close > candle.open ? "BUY" : "SELL";
+    }
+  }
+  return null;
+}
+
 async function runEngine(env: Env): Promise<unknown> {
   try {
     const news = await getEconomicNewsStatus(
@@ -1032,65 +1104,77 @@ async function runEngine(env: Env): Promise<unknown> {
       env.SIGNAL_KV
     );
 
-    if (news.configured && news.status !== "ACTIVE") {
-      const blockedResult: EngineResult = {
-        status: "WAIT",
-        reason: "ECONOMIC CALENDAR UNAVAILABLE - CAPITAL PROTECTION WAIT"
-      };
-      await processEngineResult(env, blockedResult, 0);
+    const newsBlockedReason =
+      news.configured && news.status !== "ACTIVE"
+        ? "ECONOMIC CALENDAR UNAVAILABLE - ENTRY BLOCKED"
+        : news.blocked
+          ? news.reason
+          : null;
+
+    // M1 direction is calculated independently from quote/H1 availability.
+    // Missing quote data must not suppress a directional read, but it must
+    // never produce an actionable entry, SL or TP.
+    const [h1Result, m1Result, quoteResult] = await Promise.allSettled([
+      fetchCandles(env, "1h"),
+      fetchCandles(env, "1m"),
+      fetchQuote(env)
+    ]);
+
+    if (m1Result.status !== "fulfilled") {
+      throw new Error("M1 DATA UNAVAILABLE: " + String(m1Result.reason));
+    }
+
+    const m1 = m1Result.value;
+    const direction = deriveM1Bias(m1);
+    if (!direction) {
       return {
-        status: "WAIT",
-        reason: blockedResult.reason,
-        newsFilter: true,
-        newsStatus: news.status,
+        status: "DIRECTION_UNAVAILABLE",
+        reason: "M1 nuk jep drejtim të qartë nga qirinjtë e mbyllur.",
+        direction: null,
+        directionType: "UNCONFIRMED",
         signal: null
       };
     }
 
-    if (news.blocked) {
-      const blockedResult: EngineResult = {
-        status: "WAIT",
-        reason: news.reason
-      };
-      await processEngineResult(env, blockedResult, 0);
+    const quote = quoteResult.status === "fulfilled" ? quoteResult.value : null;
+    const h1 = h1Result.status === "fulfilled" ? h1Result.value : null;
+    const blockers = [
+      newsBlockedReason,
+      !h1 ? "H1 DATA UNAVAILABLE" : null,
+      !quote ? "LIVE QUOTE UNAVAILABLE" : null
+    ].filter((reason): reason is string => Boolean(reason));
+
+    if (newsBlockedReason || !h1 || !quote) {
       return {
-        status: "WAIT",
-        reason: news.reason,
-        newsFilter: true,
+        status: "DIRECTION_ONLY",
+        reason: blockers.join(" • "),
+        direction,
+        directionType: "M1_DIRECTIONAL_BIAS",
+        bid: quote?.bid ?? null,
+        ask: quote?.ask ?? null,
+        spread: quote?.spread ?? null,
+        newsFilter: news.configured,
         newsStatus: news.status,
         newsEvents: news.events,
         signal: null
       };
     }
 
-    // Economic calendar is checked before any XAUUSD setup is evaluated.
-    // Discord retries are processed after the market scan so a backlog
-    // cannot postpone fresh price and candle analysis.
-    const [h1, m15, m5, quote] = await Promise.all([
-      fetchCandles(env, "1h"),
-      fetchCandles(env, "15m"),
-      fetchCandles(env, "5m"),
-      fetchQuote(env)
-    ]);
-
     const result = generateSignal({
       h1,
-      m15,
-      m5,
+      m1,
       spread: quote.spread,
       bid: quote.bid,
       ask: quote.ask
     });
 
-    await processEngineResult(
-      env,
-      result,
-      quote.spread
-    );
+    await processEngineResult(env, result, quote.spread);
 
     return {
-      status: result.status,
+      status: result.signal ? "SIGNAL" : "DIRECTION_ONLY",
       reason: result.reason,
+      direction: result.signal?.direction ?? direction,
+      directionType: result.signal ? "CONFIRMED_SIGNAL" : "M1_DIRECTIONAL_BIAS",
       bid: quote.bid,
       ask: quote.ask,
       spread: quote.spread,
@@ -1111,7 +1195,7 @@ async function runEngine(env: Env): Promise<unknown> {
       timestamp: new Date().toISOString(),
       symbol: CONFIG.SYMBOL,
       status: quoteUnavailable ? "WAIT" : "ERROR",
-      timeframe: "M5",
+      timeframe: "M1",
       reason: errorMessage
     };
 
@@ -1185,7 +1269,7 @@ async function handleRequest(
       newsFilter: Boolean(env.TRADING_ECONOMICS_API_KEY),
       newsSource: env.TRADING_ECONOMICS_API_KEY ? "TRADING_ECONOMICS" : "NOT_CONFIGURED",
       newsEvents: [],
-      timeframes: ["H1", "M15", "M5"],
+      timeframes: ["H1", "M1"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
       duplicateProtection: true,
