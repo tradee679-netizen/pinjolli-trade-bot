@@ -3,8 +3,8 @@
  * QUANTUM GOLD - INTELLIGENCE 6.0
  *
  * H1: Structured Market Regime
- * M15: Liquidity Sweep + Confirmed BOS
- * M5: Displacement + FVG + Retest + Rejection
+ * M5: Liquidity Sweep + Confirmed BOS + Displacement + FVG Retest
+ * M15 is not required for signal entry.
  *
  * Live USD high-impact economic calendar
  * XAUUSD | MANUAL MT5 ONLY
@@ -42,7 +42,7 @@ interface Env {
 
 const CONFIG = {
   BOT_NAME: "ELITEPIPS BOT PREMIUM",
-  STRATEGY: "QUANTUM GOLD - INTELLIGENCE 6.0",
+  STRATEGY: "QUANTUM GOLD - M5 DIRECT INTELLIGENCE 7.0",
   SYMBOL: "XAUUSD",
   DEFAULT_BASE_URL: "https://biquote.io/api",
   HISTORY_LIMIT: 50,
@@ -1066,16 +1066,15 @@ async function runEngine(env: Env): Promise<unknown> {
     // Economic calendar is checked before any XAUUSD setup is evaluated.
     // Discord retries are processed after the market scan so a backlog
     // cannot postpone fresh price and candle analysis.
-    const [h1, m15, m5, quote] = await Promise.all([
+    const [h1, m5, quote] = await Promise.all([
       fetchCandles(env, "1h"),
-      fetchCandles(env, "15m"),
       fetchCandles(env, "5m"),
       fetchQuote(env)
     ]);
 
     const result = generateSignal({
       h1,
-      m15,
+      m15: [],
       m5,
       spread: quote.spread,
       bid: quote.bid,
