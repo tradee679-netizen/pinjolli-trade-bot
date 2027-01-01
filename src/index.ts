@@ -1184,7 +1184,7 @@ async function handleRequest(
       newsFilter: Boolean(env.TRADING_ECONOMICS_API_KEY),
       newsSource: env.TRADING_ECONOMICS_API_KEY ? "TRADING_ECONOMICS" : "NOT_CONFIGURED",
       newsEvents: [],
-      timeframes: ["H1", "M15", "M5"],
+      timeframes: ["H1", "M5"],
       dailySignalLimit: null,
       dailyLimitType: "NO DAILY LIMIT",
       duplicateProtection: true,
