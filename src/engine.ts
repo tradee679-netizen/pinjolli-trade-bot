@@ -1,7 +1,7 @@
 
 /**
  * ELITEPIPS BOT PREMIUM
- * QUANTUM GOLD - INTELLIGENCE ENGINE 6.0
+ * QUANTUM GOLD - M5 DIRECT INTELLIGENCE ENGINE 7.0
  *
  * H1: Structured market regime + directional bias
  * M5: Liquidity sweep + confirmed BOS + displacement + FVG retest
@@ -254,7 +254,7 @@ function checkFreshness(
 }
 
 /**
- * M15:
+ * M5:
  * 1. Detect external liquidity sweep.
  * 2. Confirm internal BOS.
  * 3. Reject old BOS.
@@ -466,7 +466,7 @@ function detectSweepAndBOS(
           sweepQuality,
           bosStrength
         },
-        diagnostics: "M15 SWEEP/BOS CONFIRMED"
+        diagnostics: "M5 SWEEP/BOS CONFIRMED"
       };
     }
   }
@@ -664,7 +664,7 @@ function findFVG(
 }
 
 /**
- * M15 order-block confluence:
+ * M5 order-block confluence:
  * the last opposing candle before the confirmed BOS is treated as
  * the candidate block. It is a scoring confluence, never a hard gate,
  * so a valid sweep/BOS/FVG setup is not discarded solely for lacking it.
@@ -797,7 +797,6 @@ function isValidDirection(
 
 export function generateSignal(input: {
   h1: Candle[];
-  m15: Candle[];
   m5: Candle[];
   spread: number;
   bid?: number;
@@ -806,7 +805,6 @@ export function generateSignal(input: {
   const now = Math.floor(Date.now() / 1000);
 
   const h1 = cleanCandles(input.h1);
-  const m15 = cleanCandles(input.m15);
   const m5 = cleanCandles(input.m5);
 
   if (
@@ -927,7 +925,7 @@ export function generateSignal(input: {
 
   if (sweep.direction !== h1Direction) {
     return wait(
-      "M15 STRUCTURE CONFLICTS WITH H1 TREND"
+      "M5 STRUCTURE CONFLICTS WITH H1 TREND"
     );
   }
 
