@@ -559,7 +559,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
 
       <div class="panel" id="signalPanel">
         <div class="signal-kicker">ELITEPIPS • XAUUSD • M5 LIVE</div>
-        <div class="signal-direction" id="signal" aria-live="polite">PRIT</div>
+        <div class="signal-direction" id="signal" aria-live="polite">DREJTIMI NUK U KONFIRMUA</div>
         <div class="signal-caption" id="signalReason">Gati për analizë të re të tregut</div>
         <div class="live-strip">
           <span>ÇMIMI LIVE</span><strong id="liveBid">--</strong>
@@ -971,7 +971,7 @@ async function loadData(){
     $("discordInfo").textContent=h.discord===true?"AKTIV":"JOAKTIV";
     $("kvInfo").textContent=h.kv===true?"AKTIV":"JOAKTIV";
   }catch(e){
-    $("botStatus").textContent="● GABIM LIDHJEJE";
+    $("botStatus").textContent="● LIDHJA NUK U KONFIRMUA";
     $("botStatus").className="offline";
   }
 
@@ -982,12 +982,12 @@ async function loadData(){
 
     if(result)updateSignal(result);
     else{
-      $("signal").textContent="PRIT";
-      $("signalReason").textContent="Nuk ka sinjal aktualisht";
+      $("signal").textContent="DREJTIMI NUK U KONFIRMUA";
+      $("signalReason").textContent="Nuk ka drejtim M5 të konfirmuar nga të dhënat e fundit.";
     }
   }catch(e){
     $("signal").textContent="PRIT";
-    $("signalReason").textContent="Pika e sinjalit nuk është e disponueshme";
+    $("signalReason").textContent="Të dhënat e sinjalit nuk janë të disponueshme.";
   }
 
   await loadPerformance();
