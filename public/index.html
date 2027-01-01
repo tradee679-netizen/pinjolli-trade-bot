@@ -448,6 +448,19 @@ button:focus-visible{outline-color:#ff1744!important}
 footer{border-color:#ff174433!important;color:#a98290!important}
 .app-tabs a.active{background:#350b1b!important}
 
+
+/* M5 signal scan/result motion */
+#signalPanel{position:relative;overflow:hidden;isolation:isolate}
+#signalPanel.scanning:before{content:"";position:absolute;inset:-45% -20%;z-index:-1;background:linear-gradient(110deg,transparent 38%,#27d88925 48%,#27d88980 50%,#27d88925 52%,transparent 62%);animation:epScan 1.35s linear infinite}
+#signalPanel.scanning{border-color:#27d889;box-shadow:0 0 0 1px #27d88955,0 0 35px #27d88930}
+#signalPanel.result-buy{animation:epBuy .8s ease}
+#signalPanel.result-sell{animation:epSell .8s ease}
+#signal.scanning{animation:epPulse .8s ease-in-out infinite}
+#signal.buy{text-shadow:0 0 18px #27d88988}#signal.sell{text-shadow:0 0 18px #ff647488}
+@keyframes epScan{from{transform:translateX(-35%) rotate(8deg)}to{transform:translateX(35%) rotate(8deg)}}
+@keyframes epPulse{50%{opacity:.35;transform:scale(.97)}}
+@keyframes epBuy{0%{box-shadow:0 0 0 0 #27d88988}100%{box-shadow:0 0 0 14px transparent}}
+@keyframes epSell{0%{box-shadow:0 0 0 0 #ff647488}100%{box-shadow:0 0 0 14px transparent}}
 </style>
 </head>
 
@@ -517,7 +530,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
       <h2 class="section-title">KONFIGURIMI I MOTORIT</h2>
       <div class="metrics">
         <div class="metric"><small>STRATEGJIA AKTIVE</small><strong id="strategy">--</strong></div>
-        <div class="metric"><small>INTERVALET KOHORE</small><strong id="timeframes">H1 / M15 / M5</strong></div>
+        <div class="metric"><small>INTERVALET KOHORE</small><strong id="timeframes">H1 / M5</strong></div>
         <div class="metric"><small>KUFIIRI DITOR I SINJALEVE</small><strong id="dailyLimit">--</strong></div>
       </div>
 
@@ -572,7 +585,7 @@ footer{border-color:#ff174433!important;color:#a98290!important}
         <div class="info-grid">
           <div class="info-item"><small>MOTORI I STRATEGJISË</small><strong id="strategyInfo">Duke ngarkuar...</strong></div>
           <div class="info-item"><small>TREGU</small><strong>ARI / XAUUSD</strong></div>
-          <div class="info-item"><small>ANALIZA</small><strong>H1 • M15 • M5</strong></div>
+          <div class="info-item"><small>ANALIZA</small><strong>H1 • M5</strong></div>
           <div class="info-item"><small>EKZEKUTIMI</small><strong>VETËM MT5 MANUAL</strong></div>
           <div class="info-item"><small>NJOFTIMET DISCORD</small><strong id="discordInfo">Duke kontrolluar...</strong></div>
           <div class="info-item"><small>BAZA E TË DHËNAVE</small><strong id="kvInfo">Duke kontrolluar...</strong></div>
@@ -869,11 +882,14 @@ async function runInstantSignal(){
     return;
   }
   button.disabled=true;
-  button.textContent="⏳ PO ANALIZOHET TREGU...";
-  $("signal").textContent="ANALIZË";
-  $("signal").className="signal-direction";
-  $("signalReason").textContent="Po kontrollohen të dhënat e fundit XAUUSD për sinjal M5.";
-  $("newSignalFeedback").textContent="Kërkesa u dërgua te motori. Po verifikohen të dhënat dhe konfirmimet H1 / M15 / M5...";
+  const panel=$("signalPanel");
+  panel.classList.remove("result-buy","result-sell");
+  panel.classList.add("scanning");
+  button.textContent="◉ PO SKANOHET M5...";
+  $("signal").textContent="SKANIM";
+  $("signal").className="signal-direction scanning";
+  $("signalReason").textContent="Po analizohet drejtimi dhe struktura e XAUUSD në M5.";
+  $("newSignalFeedback").textContent="SKANIM LIVE • FILTRI H1 • KONFIRMIMI M5...";
   try{
     const response=await fetch(API+"/api/run",{
       method:"POST",
@@ -890,7 +906,10 @@ async function runInstantSignal(){
       throw new Error("Sesioni ka skaduar. Rifresko faqen dhe fut përsëri kodin AR2008BRI.");
     }
     if(!response.ok)throw new Error((payload.error||"Gabim serveri")+" (HTTP "+response.status+")");
+    panel.classList.remove("scanning");
+    $("signal").classList.remove("scanning");
     if(payload.status==="SIGNAL"&&payload.signal){
+      panel.classList.add(payload.signal.direction==="BUY"?"result-buy":"result-sell");
       updateSignal({
         ...payload.signal,
         status:"SIGNAL",
@@ -908,8 +927,11 @@ async function runInstantSignal(){
     await loadPerformance();
     $("lastUpdate").textContent="Analizë e re: "+new Date().toLocaleString("sq-AL");
   }catch(error){
+    $("signalPanel").classList.remove("scanning");
+    $("signal").classList.remove("scanning");
     $("newSignalFeedback").textContent="ANALIZA DËSHTOI: "+error.message;
   }finally{
+    $("signalPanel").classList.remove("scanning");
     button.disabled=false;
     button.textContent="⚡ SINJAL I RI";
   }
